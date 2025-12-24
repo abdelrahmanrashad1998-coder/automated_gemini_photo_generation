@@ -215,20 +215,57 @@ def main():
                 except:
                     continue
             
+            file_input = None
             if add_button:
                 click_element(driver, add_button)
                 time.sleep(1) # Wait for menu to open
                 
-                # 2. Now looking for "Upload image"
-                # Since we can't control the OS dialog, we still rely on finding the INPUT element
-                # which usually becomes available or is part of the "Upload image" button wrapper.
-                # However, strictly speaking, send_keys to the file input is the ONLY robust way in Selenium.
-                # We will try to find the input again now that we clicked.
-                pass
+                # Check if input is already available (avoiding dialog)
+                try:
+                    file_input = driver.find_element(By.XPATH, "//input[@type='file']")
+                except:
+                    pass
+                
+                if not file_input:
+                    # 2. Click "Upload files" to spawn the input
+                    print("Input not found, clicking 'Upload files'...")
+                    upload_option = None
+                    upload_xpaths = [
+                        "//div[text()='Upload files']",
+                        "//span[text()='Upload files']",
+                        "//div[contains(text(), 'Upload files')]",
+                        "//span[contains(text(), 'Upload files')]",
+                        "//div[contains(@aria-label, 'Upload files')]"
+                    ]
+                    
+                    for path in upload_xpaths:
+                        try:
+                            elem = driver.find_element(By.XPATH, path)
+                            if elem.is_displayed():
+                                upload_option = elem
+                                break
+                        except:
+                            continue
+                            
+                    if upload_option:
+                        click_element(driver, upload_option)
+                        time.sleep(1)
+                    else:
+                        print("Could not find 'Upload files' option...")
             
-            # Find the file input - it might be hidden, so we search generically
-            file_input = driver.find_element(By.XPATH, "//input[@type='file']")
+            # Find the file input - retry if needed
+            if not file_input:
+                file_input = driver.find_element(By.XPATH, "//input[@type='file']")
+
             file_input.send_keys(image_path)
+            print("Image path sent to input.")
+            
+            # Attempt to close dialog if it opened
+            try:
+                ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+                print("Sent ESCAPE to close file dialog.")
+            except:
+                pass
             print("Image uploading...")
             time.sleep(5) # Wait for upload to process (image thumbnail appearance)
             
