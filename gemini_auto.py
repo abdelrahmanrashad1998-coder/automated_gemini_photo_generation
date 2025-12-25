@@ -19,49 +19,112 @@ GEMINI_URL = "https://gemini.google.com/app"
 
 PROMPTS = [
     """
-Use the wall art from the input image ONLY as design reference.
-Ignore the original image completely.
-Generate a completely new home interior scene.
+ROLE: Premium e-commerce product photographer + art director.
 
-The metal wall art is the HERO of the image.
-Mounted slightly off the wall with subtle depth.
-Soft realistic shadow behind the product.
+SOURCE IMAGE RULE:
+Use the input image ONLY to reference the wall art product itself.
+Ignore the original background completely.
+Do NOT copy the original scene.
 
-Minimal modern home interior.
-Very few background elements.
-No visual competition with the wall art.
-No logos, no text.
+STRICT PRODUCT LOCK (NON-NEGOTIABLE):
+The wall art must remain EXACTLY the same as the input product.
+Do NOT rebuild, redraw, re-create, re-generate, re-imagine, or stylize the product.
+Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, edges, or any design elements.
+No warping, stretching, widening, compressing, bending, or geometry changes.
+The product must be 1:1 identical to the input. Construct the scene around the unchanged product only.
 
-Ultra realistic, premium interior photography.
+SCENE:
+Generate a completely new premium home interior scene (modern, clean, high-end).
+The wall art is the HERO of the image and the single primary focal point.
+Centered or near-centered placement with generous clean negative space around the product.
+Minimal background elements that support context but never compete.
+
+MOUNTING / DEPTH / SHADOW (REQUIRED):
+Square aspect ratio
+The wall art appears subtly offset from the wall (small floating depth).
+Soft, realistic contact shadow behind the product (natural falloff, not harsh).
+No dramatic shadows, no unrealistic glow.
+
+CAMERA / COMPOSITION:
+Straight-on camera angle, minimal perspective distortion.
+Natural-looking interior lighting, crisp but not over-sharpened.
+Product edges must be clean and sharp.
+
+RESTRICTIONS:
+No logos no logo no logo, no text, no watermarks, no extra wall decor competing with the product.
+No frames around the product unless the real product includes a frame.
+Photorealistic, high-resolution, e-commerce ready.
 """,
     """
-Use the input image ONLY to identify the wall art design.
-Ignore everything else.
-Generate a completely new office interior.
+ROLE: Premium e-commerce product photographer + commercial interior stylist.
 
-The metal wall art is the HERO of the image.
-Centered composition.
-Slight floating effect with soft shadow.
+SOURCE IMAGE RULE:
+Use the input image ONLY as strict reference for the wall art product.
+Ignore and discard the original background and any extra elements.
+Do NOT replicate the input scene.
 
-Clean professional background.
-Minimal furniture.
-No distractions.
-No logos.
+STRICT PRODUCT LOCK (NON-NEGOTIABLE):
+The wall art must remain EXACTLY the same as the input product.
+Do NOT rebuild, redraw, re-create, re-generate, re-imagine, or stylize the product.
+Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, edges, or any design elements.
+No warping, stretching, widening, compressing, bending, mirroring, or geometry changes.
+The product must be 1:1 identical to the input. Build the environment around the unchanged product only.
 
-Photorealistic, premium commercial photography.
+SCENE:
+Generate a completely new professional office interior (modern corporate / creative studio style).
+The wall art is the HERO of the image and the clear focal point.
+Product-first composition: clean wall placement, minimal office elements, no visual competition.
+
+MOUNTING / DEPTH / SHADOW (REQUIRED):
+Slight floating effect from the wall (subtle depth).
+Soft realistic shadow behind the product (natural, consistent with light direction).
+
+CAMERA / COMPOSITION:
+Square aspect ratio
+Straight-on, minimal perspective distortion.
+Balanced commercial lighting, sharp clean details.
+Product must be fully visible, not blocked, not cropped.
+
+RESTRICTIONS:
+No logos no logo no logo,, no text, no watermarks, no brand marks.
+No extra artwork competing with the product.
+Photorealistic, high-resolution, e-commerce ready.
 """,
     """
-Use the wall art from the input image as reference only.
-Generate a new studio product scene.
+ROLE: High-end studio product photographer for e-commerce catalog imagery.
 
-The metal wall art is the ONLY hero element.
-Pure white background.
-Centered composition.
-Floating effect with soft realistic shadow.
+SOURCE IMAGE RULE:
+Use the input image ONLY as strict reference for the wall art product.
+Ignore the original background completely.
+Do NOT copy or edit the input scene.
 
-No other objects.
-No logos.
-Ultra sharp, premium product photography.
+STRICT PRODUCT LOCK (NON-NEGOTIABLE):
+The wall art must remain EXACTLY the same as the input product.
+Do NOT rebuild, redraw, re-create, re-generate, re-imagine, or stylize the product.
+Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, edges, or any design elements.
+No warping, stretching, widening, compressing, bending, or geometry changes.
+The product must be 1:1 identical to the input. Construct everything around the unchanged product only.
+
+COMPOSITION (REQUIRED):
+Square aspect ratio
+The wall art is the ONLY hero element.
+Perfectly centered in the frame.
+Tight framing with low margins (product fills most of the image without cropping).
+Clean negative space must remain, but minimal.
+
+BACKGROUND (FLAT ONLY):
+Flat background only (no environment, no room, no depth, no perspective).
+Background can be a solid color or a subtle minimal pattern/texture.
+The background must be clean and non-distracting, with no objects.
+
+DEPTH / SHADOW (REQUIRED):
+The product appears subtly lifted from the background (small floating depth).
+Soft realistic shadow behind/under the product (natural falloff, not harsh).
+
+RESTRICTIONS:
+No logos no logo no logo, no text, no watermarks, no props, no additional objects.
+Ultra-sharp, clean edges, premium catalog quality.
+Photorealistic, high-resolution, e-commerce ready.
 """
 ]
 
@@ -172,19 +235,23 @@ def main():
     print(f"Found {len(images)} images to process.")
 
     driver = setup_driver()
+    wait = WebDriverWait(driver, 10)
+    
+    # 1. Login Phase (done once)
     driver.get(GEMINI_URL)
-
     print("Please log in to Google Gemini if you haven't already.")
     input("Press Enter here in the terminal once you are logged in and ready to start...")
-
-    # Create base output directory
-    if not os.path.exists(OUTPUT_BASE_DIR):
-        os.makedirs(OUTPUT_BASE_DIR)
-
-    wait = WebDriverWait(driver, 10)
-
+    
     for index, image_path in enumerate(images):
+        if index < 8:
+            continue
         print(f"Processing {index + 1}/{len(images)}: {os.path.basename(image_path)}")
+        
+        # Refresh page for each new image to ensure clean state (New Chat)
+        if index > 0:
+             driver.get(GEMINI_URL)
+             time.sleep(3) # Wait for page load
+
         
         # Create a folder for this image's results
         original_name = os.path.splitext(os.path.basename(image_path))[0]
