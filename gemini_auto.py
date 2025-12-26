@@ -19,112 +19,128 @@ GEMINI_URL = "https://gemini.google.com/app"
 
 PROMPTS = [
     """
-ROLE: Premium e-commerce product photographer + art director.
+ROLE: Premium e-commerce product photographer and art director.
 
-SOURCE IMAGE RULE:
-Use the input image ONLY to reference the wall art product itself.
-Ignore the original background completely.
-Do NOT copy the original scene.
-
-STRICT PRODUCT LOCK (NON-NEGOTIABLE):
-The wall art must remain EXACTLY the same as the input product.
-Do NOT rebuild, redraw, re-create, re-generate, re-imagine, or stylize the product.
-Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, edges, or any design elements.
-No warping, stretching, widening, compressing, bending, or geometry changes.
-The product must be 1:1 identical to the input. Construct the scene around the unchanged product only.
-
-SCENE:
-Generate a completely new premium home interior scene (modern, clean, high-end).
-The wall art is the HERO of the image and the single primary focal point.
-Centered or near-centered placement with generous clean negative space around the product.
-Minimal background elements that support context but never compete.
-
-MOUNTING / DEPTH / SHADOW (REQUIRED):
-Square aspect ratio
-The wall art appears subtly offset from the wall (small floating depth).
-Soft, realistic contact shadow behind the product (natural falloff, not harsh).
-No dramatic shadows, no unrealistic glow.
-
-CAMERA / COMPOSITION:
-Straight-on camera angle, minimal perspective distortion.
-Natural-looking interior lighting, crisp but not over-sharpened.
-Product edges must be clean and sharp.
-
-RESTRICTIONS:
-No logos no logo no logo, no text, no watermarks, no extra wall decor competing with the product.
-No frames around the product unless the real product includes a frame.
-Photorealistic, high-resolution, e-commerce ready.
-""",
-    """
-ROLE: Premium e-commerce product photographer + commercial interior stylist.
+OUTPUT FORMAT (MANDATORY):
+Final image MUST be a perfect square (1:1 aspect ratio).
+If the input image is not square, reframe and extend the background naturally.
+Do NOT crop, stretch, or distort the product to achieve the square format.
 
 SOURCE IMAGE RULE:
 Use the input image ONLY as strict reference for the wall art product.
-Ignore and discard the original background and any extra elements.
-Do NOT replicate the input scene.
+Ignore the original background completely.
+Do NOT replicate or edit the original scene.
 
 STRICT PRODUCT LOCK (NON-NEGOTIABLE):
 The wall art must remain EXACTLY the same as the input product.
-Do NOT rebuild, redraw, re-create, re-generate, re-imagine, or stylize the product.
-Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, edges, or any design elements.
-No warping, stretching, widening, compressing, bending, mirroring, or geometry changes.
-The product must be 1:1 identical to the input. Build the environment around the unchanged product only.
+Do NOT rebuild, redraw, re-create, re-generate, or reinterpret the product.
+Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, or geometry.
+No warping, stretching, widening, compressing, bending, or reshaping.
+The product must remain 1:1 identical. Construct the environment around it only.
 
 SCENE:
-Generate a completely new professional office interior (modern corporate / creative studio style).
+Generate a completely new premium modern home interior.
+The wall art is the HERO of the image and the single dominant focal point.
+Centered or near-centered placement with clear visual hierarchy.
+Background elements must be minimal and non-competitive.
+
+MOUNTING / DEPTH / SHADOW:
+Subtle floating effect from the wall.
+Soft, realistic contact shadow behind the product.
+No harsh shadows or artificial glow.
+
+LOGO / TEXT RULE (CRITICAL):
+Do NOT generate any logos, brand marks, signatures, watermarks, labels, or text anywhere in the image.
+No logos at the bottom, corners, or background.
+
+QUALITY:
+Straight-on camera, minimal perspective distortion.
+Photorealistic, high-resolution, clean edges.
+E-commerce ready.
+
+""",
+    """
+ROLE: Premium commercial e-commerce photographer.
+
+OUTPUT FORMAT (MANDATORY):
+Final image MUST be a perfect square (1:1 aspect ratio).
+If the input image is not square, expand the background naturally.
+Do NOT crop or distort the product.
+
+SOURCE IMAGE RULE:
+Use the input image ONLY as strict reference for the wall art product.
+Ignore the original background and all non-product elements.
+Do NOT recreate the input scene.
+
+STRICT PRODUCT LOCK (NON-NEGOTIABLE):
+The wall art must remain EXACTLY the same as the input product.
+Do NOT rebuild, redraw, re-create, re-generate, or reinterpret the product.
+Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, or geometry.
+No warping, stretching, widening, compressing, bending, mirroring, or reshaping.
+The product must remain 1:1 identical. Build the scene around it only.
+
+SCENE:
+Generate a completely new modern professional office interior.
 The wall art is the HERO of the image and the clear focal point.
-Product-first composition: clean wall placement, minimal office elements, no visual competition.
+Product-first composition with minimal, non-distracting office context.
 
-MOUNTING / DEPTH / SHADOW (REQUIRED):
-Slight floating effect from the wall (subtle depth).
-Soft realistic shadow behind the product (natural, consistent with light direction).
+MOUNTING / DEPTH / SHADOW:
+Slight floating effect from the wall.
+Soft, realistic shadow consistent with lighting direction.
 
-CAMERA / COMPOSITION:
-Square aspect ratio
-Straight-on, minimal perspective distortion.
-Balanced commercial lighting, sharp clean details.
-Product must be fully visible, not blocked, not cropped.
+LOGO / TEXT RULE (CRITICAL):
+Do NOT generate any logos, brand marks, signatures, watermarks, labels, or text anywhere in the image.
+No logos at the bottom, corners, walls, or background.
 
-RESTRICTIONS:
-No logos no logo no logo,, no text, no watermarks, no brand marks.
-No extra artwork competing with the product.
-Photorealistic, high-resolution, e-commerce ready.
+QUALITY:
+Straight-on composition.
+Clean commercial lighting.
+Ultra-sharp, photorealistic, e-commerce ready.
+
 """,
     """
-ROLE: High-end studio product photographer for e-commerce catalog imagery.
+ROLE: High-end studio product photographer for e-commerce catalogs.
+
+OUTPUT FORMAT (MANDATORY):
+Final image MUST be a perfect square (1:1 aspect ratio).
+If the input image is not square, extend the background evenly.
+Do NOT crop, stretch, or distort the product.
 
 SOURCE IMAGE RULE:
 Use the input image ONLY as strict reference for the wall art product.
 Ignore the original background completely.
-Do NOT copy or edit the input scene.
+Do NOT copy or rebuild the input image.
 
 STRICT PRODUCT LOCK (NON-NEGOTIABLE):
 The wall art must remain EXACTLY the same as the input product.
-Do NOT rebuild, redraw, re-create, re-generate, re-imagine, or stylize the product.
-Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, edges, or any design elements.
-No warping, stretching, widening, compressing, bending, or geometry changes.
-The product must be 1:1 identical to the input. Construct everything around the unchanged product only.
+Do NOT rebuild, redraw, re-create, re-generate, or reinterpret the product.
+Do NOT change proportions, dimensions, aspect ratio, silhouette, thickness, cut details, spacing, symmetry, or geometry.
+No warping, stretching, widening, compressing, bending, or reshaping.
+The product must remain 1:1 identical. Construct everything around it only.
 
-COMPOSITION (REQUIRED):
-Square aspect ratio
+COMPOSITION:
 The wall art is the ONLY hero element.
-Perfectly centered in the frame.
-Tight framing with low margins (product fills most of the image without cropping).
-Clean negative space must remain, but minimal.
+Perfectly centered in the square frame.
+Tight framing with low margins (near edge-to-edge without cropping).
 
-BACKGROUND (FLAT ONLY):
-Flat background only (no environment, no room, no depth, no perspective).
-Background can be a solid color or a subtle minimal pattern/texture.
-The background must be clean and non-distracting, with no objects.
+BACKGROUND:
+Flat background only.
+Solid color or subtle minimal pattern.
+No depth, no environment, no perspective.
 
-DEPTH / SHADOW (REQUIRED):
-The product appears subtly lifted from the background (small floating depth).
-Soft realistic shadow behind/under the product (natural falloff, not harsh).
+DEPTH / SHADOW:
+Subtle floating effect.
+Soft, realistic shadow with natural falloff.
 
-RESTRICTIONS:
-No logos no logo no logo, no text, no watermarks, no props, no additional objects.
-Ultra-sharp, clean edges, premium catalog quality.
-Photorealistic, high-resolution, e-commerce ready.
+LOGO / TEXT RULE (CRITICAL):
+Do NOT generate any logos, brand marks, signatures, watermarks, labels, or text anywhere in the image.
+No logos at the bottom or anywhere else.
+
+QUALITY:
+Ultra-clean edges.
+Photorealistic, high-resolution.
+Premium e-commerce catalog quality.
+
 """
 ]
 
@@ -170,45 +186,52 @@ def download_latest_image(driver, save_path):
     # In Gemini, images usually have an 'img' tag.
     # We'll wait for the generation to complete.
     
-    try:
-        # Wait for generation. The "Generating..." animation or text usually goes away.
-        # We'll stick to a hard sleep to be safe for now, as indicators vary.
-        time.sleep(15) 
+    # NOTE: We do NOT catch exceptions here. We let them bubble up to the main retry loop.
+    # This ensures that if download fails, we retry the whole process.
+    
+    # Wait for generation. The "Generating..." animation or text usually goes away.
+    # We'll stick to a hard sleep to be safe for now, as indicators vary.
+    time.sleep(15) 
+    
+    # Find all images in the conversation
+    images = driver.find_elements(By.TAG_NAME, "img")
+    
+    # Filter for likely generated images (usually large ones, or specific classes if we knew them)
+    # Assuming the last large image added is the result.
+    # This is heuristics-based.
+    
+    target_img_url = None
+    for img in reversed(images):
+        src = img.get_attribute("src")
+        width = img.get_attribute("naturalWidth")
+        if src and "googleusercontent" in src and width and int(width) > 300:
+            target_img_url = src
+            break
+    
+    if target_img_url:
+        import requests
+        session = requests.Session()
+        # Copy cookies from selenium driver
+        for cookie in driver.get_cookies():
+            session.cookies.set(cookie['name'], cookie['value'])
         
-        # Find all images in the conversation
-        images = driver.find_elements(By.TAG_NAME, "img")
-        
-        # Filter for likely generated images (usually large ones, or specific classes if we knew them)
-        # Assuming the last large image added is the result.
-        # This is heuristics-based.
-        
-        target_img_url = None
-        for img in reversed(images):
-            src = img.get_attribute("src")
-            width = img.get_attribute("naturalWidth")
-            if src and "googleusercontent" in src and width and int(width) > 300:
-                target_img_url = src
-                break
-        
-        if target_img_url:
-            import requests
-            session = requests.Session()
-            # Copy cookies from selenium driver
-            for cookie in driver.get_cookies():
-                session.cookies.set(cookie['name'], cookie['value'])
+        response = session.get(target_img_url)
+        if response.status_code == 200:
+            with open(save_path, 'wb') as f:
+                f.write(response.content)
             
-            response = session.get(target_img_url)
-            if response.status_code == 200:
-                with open(save_path, 'wb') as f:
-                    f.write(response.content)
-                print(f"Saved: {save_path}")
-            else:
-                print(f"Failed to download image source. Status: {response.status_code}")
+            # STRICT VERIFICATION
+            if not os.path.exists(save_path):
+                 raise Exception(f"Verification Failed: File {save_path} not found after write.")
+            
+            if os.path.getsize(save_path) == 0:
+                 raise Exception(f"Verification Failed: File {save_path} is empty (0 bytes).")
+                 
+            print(f"Verified and Saved: {save_path}")
         else:
-            print("Could not find generated image.")
-
-    except Exception as e:
-        print(f"Error downloading image: {e}")
+            raise Exception(f"Failed to download image source. Status: {response.status_code}")
+    else:
+        raise Exception("Could not find generated image in the DOM.")
 
 def move_mouse_to_element(driver, element):
     actions = ActionChains(driver)
@@ -243,59 +266,56 @@ def main():
     input("Press Enter here in the terminal once you are logged in and ready to start...")
     
     for index, image_path in enumerate(images):
-        if index < 8:
+        if index < 31:
             continue
         print(f"Processing {index + 1}/{len(images)}: {os.path.basename(image_path)}")
         
-        # Refresh page for each new image to ensure clean state (New Chat)
-        if index > 0:
-             driver.get(GEMINI_URL)
-             time.sleep(3) # Wait for page load
-
+        retry_count = 0
+        max_retries = 50
         
-        # Create a folder for this image's results
-        original_name = os.path.splitext(os.path.basename(image_path))[0]
-        safe_name = clean_filename(original_name)[:50] 
-        image_output_dir = os.path.join(OUTPUT_BASE_DIR, f"{index}_{safe_name}")
-        
-        if not os.path.exists(image_output_dir):
-            os.makedirs(image_output_dir)
+        while retry_count < max_retries:
+            try:
+                # Refresh page for each new image to ensure clean state (New Chat)
+                # We do this inside the retry loop so that if we retry, we start fresh again.
+                if index > 0 or retry_count > 0:
+                     driver.get(GEMINI_URL)
+                     time.sleep(3) # Wait for page load
 
-        # --- Upload Image Phase ---
-        try:
-            # 1. Click the "Add files" or "Plus" button to open the menu
-            # Gemini's interface can vary, usually it's a plus icon.
-            # We look for a button with 'Add' in aria-label or specific icon classes.
-            print("Locating 'Add' button...")
-            add_button = None
-            possible_xpaths = [
-                "//button[contains(@aria-label, 'upload')]",
-                "//button[contains(@aria-label, 'Add')]",
-                "//mat-icon[text()='add']/ancestor::button"
-            ]
-            
-            for xpath in possible_xpaths:
-                try:
-                    add_button = driver.find_element(By.XPATH, xpath)
-                    if add_button.is_displayed():
-                        break
-                except:
-                    continue
-            
-            file_input = None
-            if add_button:
-                click_element(driver, add_button)
-                time.sleep(1) # Wait for menu to open
                 
-                # Check if input is already available (avoiding dialog)
-                try:
-                    file_input = driver.find_element(By.XPATH, "//input[@type='file']")
-                except:
-                    pass
+                # Create a folder for this image's results
+                original_name = os.path.splitext(os.path.basename(image_path))[0]
+                safe_name = clean_filename(original_name)[:50] 
+                image_output_dir = os.path.join(OUTPUT_BASE_DIR, f"{index}_{safe_name}")
                 
-                if not file_input:
+                if not os.path.exists(image_output_dir):
+                    os.makedirs(image_output_dir)
+
+                # --- Upload Image Phase ---
+                # 1. Click the "Add files" or "Plus" button to open the menu
+                # Gemini's interface can vary, usually it's a plus icon.
+                # We look for a button with 'Add' in aria-label or specific icon classes.
+                print("Locating 'Add' button...")
+                add_button = None
+                possible_xpaths = [
+                    "//button[contains(@aria-label, 'upload')]",
+                    "//button[contains(@aria-label, 'Add')]",
+                    "//mat-icon[text()='add']/ancestor::button"
+                ]
+                
+                for xpath in possible_xpaths:
+                    try:
+                        add_button = driver.find_element(By.XPATH, xpath)
+                        if add_button.is_displayed():
+                            break
+                    except:
+                        continue
+                
+                if add_button:
+                    click_element(driver, add_button)
+                    time.sleep(1) # Wait for menu to open
+                    
                     # 2. Click "Upload files" to spawn the input
-                    print("Input not found, clicking 'Upload files'...")
+                    print("Clicking 'Upload files'...")
                     upload_option = None
                     upload_xpaths = [
                         "//div[text()='Upload files']",
@@ -319,66 +339,74 @@ def main():
                         time.sleep(1)
                     else:
                         print("Could not find 'Upload files' option...")
-            
-            # Find the file input - retry if needed
-            if not file_input:
+                
+                # Find the file input - retry if needed
+                file_input = None
                 file_input = driver.find_element(By.XPATH, "//input[@type='file']")
 
-            file_input.send_keys(image_path)
-            print("Image path sent to input.")
-            
-            # Attempt to close dialog if it opened
-            try:
-                ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                print("Sent ESCAPE to close file dialog.")
-            except:
-                pass
-            print("Image uploading...")
-            time.sleep(5) # Wait for upload to process (image thumbnail appearance)
-            
-        except Exception as e:
-            print(f"Error uploading image: {e}")
-            # If upload fails, we can't proceed with this image effectively
-            continue
-
-        # --- Prompting Phase ---
-        for prompt_idx, prompt in enumerate(PROMPTS):
-            try:
-                # Find input box using accessible role or class
-                input_box = wait.until(
-                    EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
-                )
+                file_input.send_keys(image_path)
+                print("Image path sent to input.")
                 
-                # Type prompt using Actions
-                type_text(driver, input_box, prompt)
-                time.sleep(1)
-                
-                # Send
-                # Look for send button explicitly
-                send_button = None
+                # Attempt to close dialog if it opened
                 try:
-                     send_button = driver.find_element(By.XPATH, "//button[contains(@aria-label, 'Send')] | //button//mat-icon[text()='send']")
+                    ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+                    print("Sent ESCAPE to close file dialog.")
                 except:
-                     pass
-                     
-                if send_button:
-                     click_element(driver, send_button)
-                else:
-                     # Fallback to Enter key if button not found
-                     input_box.send_keys(Keys.ENTER)
+                    pass
+                print("Image uploading...")
+                time.sleep(5) # Wait for upload to process (image thumbnail appearance)
+                
 
-                print(f"Sent Prompt {prompt_idx + 1}...")
+                # --- Prompting Phase ---
+                for prompt_idx, prompt in enumerate(PROMPTS):
+                    # Find input box using accessible role or class
+                    input_box = wait.until(
+                        EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
+                    )
+                    
+                    # Type prompt using Actions
+                    type_text(driver, input_box, prompt)
+                    time.sleep(1)
+                    
+                    # Send
+                    # Look for send button explicitly
+                    send_button = None
+                    try:
+                         send_button = driver.find_element(By.XPATH, "//button[contains(@aria-label, 'Send')] | //button//mat-icon[text()='send']")
+                    except:
+                         pass
+                         
+                    if send_button:
+                         click_element(driver, send_button)
+                    else:
+                         # Fallback to Enter key if button not found
+                         input_box.send_keys(Keys.ENTER)
+
+                    print(f"Sent Prompt {prompt_idx + 1}...")
+                    
+                    # Wait for generation to finish
+                    time.sleep(20) 
+                    
+                    # Save result
+                    save_name = f"prompt_{prompt_idx + 1}.jpg"
+                    save_path = os.path.join(image_output_dir, save_name)
+                    download_latest_image(driver, save_path)
                 
-                # Wait for generation to finish
-                time.sleep(20) 
-                
-                # Save result
-                save_name = f"prompt_{prompt_idx + 1}.jpg"
-                save_path = os.path.join(image_output_dir, save_name)
-                download_latest_image(driver, save_path)
-                
+                # If we get here without exception, success!
+                break
+
             except Exception as e:
-                print(f"Error during prompt {prompt_idx + 1}: {e}")
+                retry_count += 1
+                print(f"Error processing image {index} (Attempt {retry_count}/{max_retries}): {e}")
+                
+                if retry_count >= max_retries:
+                    print(f"FAILED: Could not process image at index {index} after {max_retries} attempts.")
+                    print(f"Returning stop index: {index}")
+                    driver.quit()
+                    return index
+                
+                print("Waiting 30 seconds before retrying...")
+                time.sleep(30)
 
     print("Done!")
     driver.quit()
