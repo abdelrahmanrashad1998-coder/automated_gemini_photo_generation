@@ -364,7 +364,9 @@ def clean_filename(filename):
     return "".join([c for c in filename if c.isalpha() or c.isdigit() or c in (' ', '-', '_')]).rstrip()
 
 def remove_gemini_logo(image_path):
-    """Remove Gemini logo from image by cropping the bottom-right corner.
+    """Remove Gemini logo from image using custom content-aware fill.
+    
+    Uses patch-based sampling from surrounding areas for natural-looking results.
     
     Args:
         image_path: Path to the image file
@@ -373,29 +375,83 @@ def remove_gemini_logo(image_path):
         True if processing succeeded, False otherwise
     """
     try:
-        img = Image.open(image_path)
-        width, height = img.size
+        import cv2
+        import numpy as np
         
-        # Gemini logo is typically in bottom-right corner
-        # Crop out bottom 50 pixels and right 100 pixels to remove it
-        # Adjust these values if logo is larger/smaller
-        crop_bottom = 50  # pixels to crop from bottom
-        crop_right = 100   # pixels to crop from right
-        
-        # Only crop if image is large enough
-        if width > crop_right and height > crop_bottom:
-            # Crop: (left, top, right, bottom)
-            cropped = img.crop((0, 0, width - crop_right, height - crop_bottom))
-            
-            # Save back to same path
-            cropped.save(image_path, quality=95)
-            print(f"Removed logo area from image ({crop_right}x{crop_bottom} pixels)")
-            return True
-        else:
-            print(f"Image too small to crop logo area ({width}x{height})")
+        # Read image with OpenCV
+        img = cv2.imread(image_path)
+        if img is None:
             return False
+        
+        height, width = img.shape[:2]
+        
+        # Define logo area
+        logo_height = 120
+        logo_width = 200
+        offset_from_bottom = 5
+        offset_from_right = 5
+        
+        if width <= (logo_width + offset_from_right) or height <= (logo_height + offset_from_bottom):
+            return False
+        
+        # Calculate logo region
+        mask_top = height - logo_height - offset_from_bottom
+        mask_bottom = height - offset_from_bottom
+        mask_left = width - logo_width - offset_from_right
+        mask_right = width - offset_from_right
+        
+        # Sample region from left side (mirror approach)
+        sample_width = logo_width
+        sample_left = max(0, mask_left - sample_width - 50)  # Sample from left with gap
+        sample_right = sample_left + sample_width
+        
+        # Get the sample patch
+        sample_patch = img[mask_top:mask_bottom, sample_left:sample_right].copy()
+        
+        # Resize if needed to match logo area exactly
+        if sample_patch.shape[:2] != (mask_bottom - mask_top, mask_right - mask_left):
+            sample_patch = cv2.resize(sample_patch, (mask_right - mask_left, mask_bottom - mask_top))
+        
+        # Copy sample to logo area
+        result = img.copy()
+        result[mask_top:mask_bottom, mask_left:mask_right] = sample_patch
+        
+        # Blend edges for seamless transition
+        blend_size = 15  # pixels to blend at edges
+        
+        # Blend left edge
+        for i in range(blend_size):
+            alpha = i / blend_size
+            result[mask_top:mask_bottom, mask_left + i] = \
+                (alpha * sample_patch[:, i] + (1 - alpha) * img[mask_top:mask_bottom, mask_left + i]).astype(np.uint8)
+        
+        # Blend top edge  
+        for i in range(blend_size):
+            alpha = i / blend_size
+            result[mask_top + i, mask_left:mask_right] = \
+                (alpha * sample_patch[i, :] + (1 - alpha) * img[mask_top + i, mask_left:mask_right]).astype(np.uint8)
+        
+        # Save result
+        cv2.imwrite(image_path, result, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        print(f"✓ Removed logo (patch-based, {logo_width}x{logo_height})")
+        return True
+        
     except Exception as e:
         print(f"Error removing logo: {e}")
+        # Fallback: try simple crop if patch method fails
+        try:
+            from PIL import Image
+            img = Image.open(image_path)
+            width, height = img.size
+            crop_bottom = 120
+            crop_right = 200
+            if width > crop_right and height > crop_bottom:
+                cropped = img.crop((0, 0, width - crop_right, height - crop_bottom))
+                cropped.save(image_path, quality=95)
+                print(f"Used fallback crop method")
+                return True
+        except:
+            pass
         return False
 
 def download_latest_image(driver, save_path):
