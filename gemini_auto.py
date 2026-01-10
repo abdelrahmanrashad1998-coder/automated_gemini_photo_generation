@@ -3,6 +3,7 @@ import os
 import time
 import shutil
 import pickle
+import requests
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
@@ -23,25 +24,30 @@ from googleapiclient.http import MediaFileUpload
 # --- Configuration ---
 INPUT_DIR = os.path.abspath("cutts_cleaned")
 OUTPUT_BASE_DIR = os.path.abspath("output")
+TEMP_DOWNLOAD_DIR = os.path.abspath("temp_downloads")
 GEMINI_URL = "https://gemini.google.com/app"
 
 # Google Configuration
 SPREADSHEET_ID = "1icmzxHuiMiiB15D4uqY1JwczP-fXK-ABs3unz6Qzwik"
-DRIVE_FOLDER_ID = "13H45x7myAyW5Jc0sqXbWO8cH6vlenRj4"  # SET THIS: Get from your Drive folder URL
+DRIVE_FOLDER_ID = "13H45x7myAyW5Jc0sqXbWO8cH6vlenRj4"
 SCOPES = [
     'https://www.googleapis.com/auth/drive.file',
     'https://www.googleapis.com/auth/spreadsheets'
 ]
 
 # Sheet column configuration (0-indexed)
-# Adjust these based on your actual sheet structure
-SHEET_NAME = "Sheet1"  # Change if your sheet has a different name
-COL_PRODUCT_NAME = 0  # Column A (0-indexed)
-COL_DESCRIPTION = 1   # Column B
-COL_OLD_IMAGE = 2     # Column C
-COL_NEW_IMAGES_START = 3  # Column D - where the 9 new image links start
+# Based on actual sheet structure: NO | OLD_IMAGE | prompt_1_v1...prompt_3_v3 | Name | Description | tags...
+SHEET_NAME = "Sheet1"
+COL_NO = 0                   # Column A - Row number
+COL_OLD_IMAGE = 1            # Column B - OLD_IMAGE description/link (NEVER modified)
+COL_NEW_IMAGES_START = 2     # Column C - prompt_1_v1 (start of 9 new images)
+COL_PRODUCT_NAME = 11        # Column L - "Name"
+COL_DESCRIPTION = 12         # Column M - "Description"
 
 VARIATIONS_PER_PROMPT = 3  # Generate 3 variations for each prompt
+
+# Use sheet as source of truth instead of local files
+USE_SHEET_AS_SOURCE = True
 
 PROMPTS = [
     """
@@ -197,6 +203,77 @@ def get_google_credentials():
     
     return creds
 
+def get_all_products_from_sheet():
+    """Read all products from the Google Sheet that need processing.
+    
+    Returns a list of dicts with: row_number, name, old_image_path, no
+    """
+    creds = get_google_credentials()
+    service = build('sheets', 'v4', credentials=creds)
+    
+    # Read all data from the sheet
+    range_name = f"{SHEET_NAME}!A:M"
+    result = service.spreadsheets().values().get(
+        spreadsheetId=SPREADSHEET_ID,
+        range=range_name
+    ).execute()
+    
+    values = result.get('values', [])
+    products = []
+    
+    for idx, row in enumerate(values[1:], start=2):  # Skip header row, start at row 2
+        if len(row) > COL_PRODUCT_NAME:
+            product_name = row[COL_PRODUCT_NAME] if COL_PRODUCT_NAME < len(row) else ""
+            old_image = row[COL_OLD_IMAGE] if COL_OLD_IMAGE < len(row) else ""
+            no = row[COL_NO] if COL_NO < len(row) else ""
+            
+            if product_name and old_image:  # Only include rows with both name and old_image
+                products.append({
+                    'row_number': idx,
+                    'name': product_name,
+                    'old_image_path': old_image,
+                    'no': no
+                })
+    
+    return products
+
+def download_image_from_path(image_path, save_path):
+    """Download an image from a local path or URL."""
+    # If it starts with a date pattern like "2021-12-19_", it's likely a local file reference
+    # Look for it in the INPUT_DIR
+    if os.path.exists(image_path):
+        # It's a file path
+        shutil.copy(image_path, save_path)
+        print(f"Copied from local path: {image_path}")
+        return True
+    
+    # Check if it's in INPUT_DIR
+    local_file = None
+    for root, dirs, files in os.walk(INPUT_DIR):
+        for file in files:
+            if image_path in file or file in image_path:
+                local_file = os.path.join(root, file)
+                break
+        if local_file:
+            break
+    
+    if local_file and os.path.exists(local_file):
+        shutil.copy(local_file, save_path)
+        print(f"Found and copied from: {local_file}")
+        return True
+    
+    # If it's a URL, download it
+    if image_path.startswith('http'):
+        response = requests.get(image_path)
+        if response.status_code == 200:
+            with open(save_path, 'wb') as f:
+                f.write(response.content)
+            print(f"Downloaded from URL: {image_path}")
+            return True
+    
+    print(f"Warning: Could not find or download image: {image_path}")
+    return False
+
 def upload_to_drive(file_path, filename, folder_id=None):
     """Upload a file to Google Drive and return its shareable link."""
     creds = get_google_credentials()
@@ -231,36 +308,16 @@ def upload_to_drive(file_path, filename, folder_id=None):
     print(f"Uploaded to Drive: {filename} -> {direct_link}")
     return direct_link
 
-def find_product_row_in_sheet(product_name):
-    """Find the row number for a given product name in the sheet."""
+def append_single_link_to_sheet(row_number, image_link, link_index):
+    """Append a single image link to the Google Sheet at the specified index.
+    
+    Args:
+        row_number: The row number in the sheet (1-indexed)
+        image_link: The Drive link to append
+        link_index: Index 0-8 representing which of the 9 images this is
+    """
     creds = get_google_credentials()
     service = build('sheets', 'v4', credentials=creds)
-    
-    # Read all product names from column A
-    range_name = f"{SHEET_NAME}!A:A"
-    result = service.spreadsheets().values().get(
-        spreadsheetId=SPREADSHEET_ID,
-        range=range_name
-    ).execute()
-    
-    values = result.get('values', [])
-    
-    for idx, row in enumerate(values):
-        if row and row[0].strip() == product_name.strip():
-            return idx + 1  # Sheets are 1-indexed
-    
-    return None
-
-def update_sheet_with_links(product_name, image_links):
-    """Update the Google Sheet with image links for a product."""
-    creds = get_google_credentials()
-    service = build('sheets', 'v4', credentials=creds)
-    
-    row_number = find_product_row_in_sheet(product_name)
-    
-    if row_number is None:
-        print(f"Warning: Product '{product_name}' not found in sheet. Skipping sheet update.")
-        return
     
     # Convert column index to letter
     def col_to_letter(col_idx):
@@ -270,16 +327,14 @@ def update_sheet_with_links(product_name, image_links):
             col_idx = col_idx // 26 - 1
         return result
     
-    # Update cells starting from COL_NEW_IMAGES_START
-    start_col = col_to_letter(COL_NEW_IMAGES_START)
-    end_col = col_to_letter(COL_NEW_IMAGES_START + len(image_links) - 1)
-    range_name = f"{SHEET_NAME}!{start_col}{row_number}:{end_col}{row_number}"
+    # Calculate the specific column for this link
+    col_idx = COL_NEW_IMAGES_START + link_index
+    col_letter = col_to_letter(col_idx)
+    range_name = f"{SHEET_NAME}!{col_letter}{row_number}"
     
-    # Prepare the values as a single row
-    values = [image_links]
-    
+    # Prepare the value
     body = {
-        'values': values
+        'values': [[image_link]]
     }
     
     result = service.spreadsheets().values().update(
@@ -289,13 +344,13 @@ def update_sheet_with_links(product_name, image_links):
         body=body
     ).execute()
     
-    print(f"Updated {result.get('updatedCells')} cells in sheet for product: {product_name}")
+    print(f"✓ Appended link to sheet: Cell {col_letter}{row_number}")
 
 # --- Helper Functions ---
 
 def setup_driver():
     options = Options()
-    # options.add_argument("--headless") # Commented out to allow manual login and visual check
+    # options.add_argument("--headless")
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--start-maximized")
@@ -304,30 +359,16 @@ def setup_driver():
     driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
     return driver
 
-def recursive_find_images(directory):
-    valid_extensions = ('.jpg', '.jpeg', '.png', '.webp')
-    image_paths = []
-    for root, dirs, files in os.walk(directory):
-        for file in files:
-            if file.lower().endswith(valid_extensions):
-                image_paths.append(os.path.join(root, file))
-    return sorted(image_paths)
-
 def clean_filename(filename):
     return "".join([c for c in filename if c.isalpha() or c.isdigit() or c in (' ', '-', '_')]).rstrip()
 
 def download_latest_image(driver, save_path):
     """Download the latest generated image from Gemini."""
-    # NOTE: We do NOT catch exceptions here. We let them bubble up to the main retry loop.
-    # This ensures that if download fails, we retry the whole process.
-    
-    # Wait for generation. The "Generating..." animation or text usually goes away.
     time.sleep(15) 
     
     # Find all images in the conversation
     images = driver.find_elements(By.TAG_NAME, "img")
     
-    # Filter for likely generated images
     target_img_url = None
     for img in reversed(images):
         src = img.get_attribute("src")
@@ -337,9 +378,7 @@ def download_latest_image(driver, save_path):
             break
     
     if target_img_url:
-        import requests
         session = requests.Session()
-        # Copy cookies from selenium driver
         for cookie in driver.get_cookies():
             session.cookies.set(cookie['name'], cookie['value'])
         
@@ -348,7 +387,6 @@ def download_latest_image(driver, save_path):
             with open(save_path, 'wb') as f:
                 f.write(response.content)
             
-            # STRICT VERIFICATION
             if not os.path.exists(save_path):
                  raise Exception(f"Verification Failed: File {save_path} not found after write.")
             
@@ -364,7 +402,7 @@ def download_latest_image(driver, save_path):
 def move_mouse_to_element(driver, element):
     actions = ActionChains(driver)
     actions.move_to_element(element).perform()
-    time.sleep(0.5) # Human-like pause
+    time.sleep(0.5)
 
 def click_element(driver, element):
     move_mouse_to_element(driver, element)
@@ -375,7 +413,7 @@ def type_text(driver, element, text):
     element.click()
     for line in text.split('\n'):
         element.send_keys(line)
-        element.send_keys(Keys.SHIFT + Keys.ENTER) # New line without sending
+        element.send_keys(Keys.SHIFT + Keys.ENTER)
 
 def main():
     # Check Google API setup
@@ -396,26 +434,34 @@ def main():
         print("Please follow the instructions in SETUP_GOOGLE_API.md")
         return
     
-    images = recursive_find_images(INPUT_DIR)
-    if not images:
-        print(f"No images found in {INPUT_DIR}")
+    # Create temp download directory
+    if not os.path.exists(TEMP_DOWNLOAD_DIR):
+        os.makedirs(TEMP_DOWNLOAD_DIR)
+    
+    # Get all products from sheet
+    print("\nReading products from Google Sheet...")
+    products = get_all_products_from_sheet()
+    print(f"Found {len(products)} products to process from sheet.\n")
+    
+    if not products:
+        print("No products found in sheet with valid names and old_image paths!")
         return
-
-    print(f"Found {len(images)} images to process.")
 
     driver = setup_driver()
     wait = WebDriverWait(driver, 10)
     
-    # 1. Login Phase (done once)
+    # Login Phase
     driver.get(GEMINI_URL)
     print("Please log in to Google Gemini if you haven't already.")
     input("Press Enter here in the terminal once you are logged in and ready to start...")
     
-    for index, image_path in enumerate(images):
-        if index < 31:
+    for index, product in enumerate(products):
+        if index < 31:  # Skip processing already done
             continue
+            
         print(f"\n{'='*60}")
-        print(f"Processing {index + 1}/{len(images)}: {os.path.basename(image_path)}")
+        print(f"Processing {index + 1}/{len(products)}: {product['name']}")
+        print(f"Row: {product['row_number']} | NO: {product['no']}")
         print(f"{'='*60}\n")
         
         retry_count = 0
@@ -423,23 +469,24 @@ def main():
         
         while retry_count < max_retries:
             try:
-                # Refresh page for each new image to ensure clean state (New Chat)
+                # Refresh for clean state
                 if index > 0 or retry_count > 0:
                      driver.get(GEMINI_URL)
-                     time.sleep(3) # Wait for page load
+                     time.sleep(3)
 
-                # Create a folder for this image's results
-                original_name = os.path.splitext(os.path.basename(image_path))[0]
-                safe_name = clean_filename(original_name)[:50] 
-                image_output_dir = os.path.join(OUTPUT_BASE_DIR, f"{index}_{safe_name}")
+                # Download the source image from old_image_path
+                safe_name = clean_filename(product['name'])[:50]
+                source_image_path = os.path.join(TEMP_DOWNLOAD_DIR, f"{safe_name}_source.jpg")
                 
+                if not download_image_from_path(product['old_image_path'], source_image_path):
+                    raise Exception(f"Could not download source image: {product['old_image_path']}")
+                
+                # Create temp folder for outputs
+                image_output_dir = os.path.join(OUTPUT_BASE_DIR, f"{index}_{safe_name}")
                 if not os.path.exists(image_output_dir):
                     os.makedirs(image_output_dir)
 
-                # Track all generated image links
-                all_image_links = []
-
-                # --- Upload Image Phase ---
+                # Upload source image to Gemini
                 print("Locating 'Add' button...")
                 add_button = None
                 possible_xpaths = [
@@ -458,9 +505,8 @@ def main():
                 
                 if add_button:
                     click_element(driver, add_button)
-                    time.sleep(1) # Wait for menu to open
+                    time.sleep(1)
                     
-                    # 2. Click "Upload files" to spawn the input
                     print("Clicking 'Upload files'...")
                     upload_option = None
                     upload_xpaths = [
@@ -486,33 +532,30 @@ def main():
                     else:
                         print("Could not find 'Upload files' option...")
                 
-                # Find the file input
+                # Upload the source image
                 file_input = driver.find_element(By.XPATH, "//input[@type='file']")
-                file_input.send_keys(image_path)
-                print("Image path sent to input.")
+                file_input.send_keys(source_image_path)
+                print("Source image sent to Gemini.")
                 
-                # Attempt to close dialog if it opened
                 try:
                     ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                    print("Sent ESCAPE to close file dialog.")
                 except:
                     pass
-                print("Image uploading...")
-                time.sleep(5) # Wait for upload to process
+                time.sleep(5)
                 
-                # --- Prompting Phase with Variations ---
+                # Generate variations for each prompt
                 for prompt_idx, prompt in enumerate(PROMPTS):
                     print(f"\n--- Prompt {prompt_idx + 1}/{len(PROMPTS)} ---")
                     
                     for variation in range(VARIATIONS_PER_PROMPT):
                         print(f"Generating variation {variation + 1}/{VARIATIONS_PER_PROMPT}...")
                         
-                        # For variations 2 and 3, we need to refresh and re-upload
+                        # For variations 2 and 3, refresh and re-upload
                         if variation > 0:
                             driver.get(GEMINI_URL)
                             time.sleep(3)
                             
-                            # Re-upload image
+                            # Re-upload source image
                             add_button = None
                             for xpath in possible_xpaths:
                                 try:
@@ -541,7 +584,7 @@ def main():
                                     time.sleep(1)
                             
                             file_input = driver.find_element(By.XPATH, "//input[@type='file']")
-                            file_input.send_keys(image_path)
+                            file_input.send_keys(source_image_path)
                             
                             try:
                                 ActionChains(driver).send_keys(Keys.ESCAPE).perform()
@@ -549,12 +592,11 @@ def main():
                                 pass
                             time.sleep(5)
                         
-                        # Find input box
+                        # Find input box and type prompt
                         input_box = wait.until(
                             EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
                         )
                         
-                        # Type prompt
                         type_text(driver, input_box, prompt)
                         time.sleep(1)
                         
@@ -572,10 +614,9 @@ def main():
 
                         print(f"Sent Prompt {prompt_idx + 1}, Variation {variation + 1}...")
                         
-                        # Wait for generation to finish
+                        # Wait and download result
                         time.sleep(20) 
                         
-                        # Save result locally (temporarily)
                         save_name = f"prompt_{prompt_idx + 1}_var_{variation + 1}.jpg"
                         save_path = os.path.join(image_output_dir, save_name)
                         download_latest_image(driver, save_path)
@@ -583,31 +624,31 @@ def main():
                         # Upload to Google Drive
                         drive_filename = f"{safe_name}_p{prompt_idx + 1}_v{variation + 1}.jpg"
                         drive_link = upload_to_drive(save_path, drive_filename, DRIVE_FOLDER_ID)
-                        all_image_links.append(drive_link)
                         
-                        # Delete local file to save space
+                        # Calculate link index and append to sheet
+                        link_index = (prompt_idx * VARIATIONS_PER_PROMPT) + variation
+                        append_single_link_to_sheet(product['row_number'], drive_link, link_index)
+                        
+                        # Delete local file
                         os.remove(save_path)
                         print(f"Deleted local temporary file: {save_path}")
                 
-                # Update Google Sheet with all links
-                print(f"\nUpdating Google Sheet with {len(all_image_links)} image links...")
-                update_sheet_with_links(safe_name, all_image_links)
-                
-                # Clean up the temporary folder
+                # Clean up
                 if os.path.exists(image_output_dir):
                     shutil.rmtree(image_output_dir)
-                    print(f"Cleaned up temporary folder: {image_output_dir}")
+                if os.path.exists(source_image_path):
+                    os.remove(source_image_path)
                 
-                # If we get here without exception, success!
-                print(f"\n✓ Successfully processed image {index + 1}")
+                print(f"\n✓ Successfully processed product: {product['name']}")
                 break
 
             except Exception as e:
                 retry_count += 1
-                print(f"Error processing image {index} (Attempt {retry_count}/{max_retries}): {e}")
+                print(f"Error processing product {index} (Attempt {retry_count}/{max_retries}): {e}")
                 
                 if retry_count >= max_retries:
-                    print(f"FAILED: Could not process image at index {index} after {max_retries} attempts.")
+                    print(f"FAILED: Could not process product at index {index} after {max_retries} attempts.")
+                    print(f"Product: {product['name']}")
                     print(f"Returning stop index: {index}")
                     driver.quit()
                     return index
@@ -616,7 +657,7 @@ def main():
                 time.sleep(30)
 
     print("\n" + "="*60)
-    print("All images processed successfully!")
+    print("All products processed successfully!")
     print("="*60)
     driver.quit()
 
