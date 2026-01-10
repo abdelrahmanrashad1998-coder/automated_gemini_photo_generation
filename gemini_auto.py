@@ -2,6 +2,7 @@
 import os
 import time
 import shutil
+import pickle
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
@@ -12,10 +13,35 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.common.action_chains import ActionChains
 from webdriver_manager.chrome import ChromeDriverManager
 
+# Google API imports
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
 # --- Configuration ---
 INPUT_DIR = os.path.abspath("cutts_cleaned")
 OUTPUT_BASE_DIR = os.path.abspath("output")
 GEMINI_URL = "https://gemini.google.com/app"
+
+# Google Configuration
+SPREADSHEET_ID = "1icmzxHuiMiiB15D4uqY1JwczP-fXK-ABs3unz6Qzwik"
+DRIVE_FOLDER_ID = "13H45x7myAyW5Jc0sqXbWO8cH6vlenRj4"  # SET THIS: Get from your Drive folder URL
+SCOPES = [
+    'https://www.googleapis.com/auth/drive.file',
+    'https://www.googleapis.com/auth/spreadsheets'
+]
+
+# Sheet column configuration (0-indexed)
+# Adjust these based on your actual sheet structure
+SHEET_NAME = "Sheet1"  # Change if your sheet has a different name
+COL_PRODUCT_NAME = 0  # Column A (0-indexed)
+COL_DESCRIPTION = 1   # Column B
+COL_OLD_IMAGE = 2     # Column C
+COL_NEW_IMAGES_START = 3  # Column D - where the 9 new image links start
+
+VARIATIONS_PER_PROMPT = 3  # Generate 3 variations for each prompt
 
 PROMPTS = [
     """
@@ -144,6 +170,127 @@ Premium e-commerce catalog quality.
 """
 ]
 
+# --- Google API Functions ---
+
+def get_google_credentials():
+    """Authenticate and return Google API credentials."""
+    creds = None
+    token_file = 'token.pickle'
+    
+    if os.path.exists(token_file):
+        with open(token_file, 'rb') as token:
+            creds = pickle.load(token)
+    
+    if not creds or not creds.valid:
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+        else:
+            if not os.path.exists('credentials.json'):
+                raise FileNotFoundError(
+                    "credentials.json not found! Please follow SETUP_GOOGLE_API.md to set up Google API credentials."
+                )
+            flow = InstalledAppFlow.from_client_secrets_file('credentials.json', SCOPES)
+            creds = flow.run_local_server(port=0)
+        
+        with open(token_file, 'wb') as token:
+            pickle.dump(creds, token)
+    
+    return creds
+
+def upload_to_drive(file_path, filename, folder_id=None):
+    """Upload a file to Google Drive and return its shareable link."""
+    creds = get_google_credentials()
+    service = build('drive', 'v3', credentials=creds)
+    
+    file_metadata = {'name': filename}
+    if folder_id:
+        file_metadata['parents'] = [folder_id]
+    
+    media = MediaFileUpload(file_path, mimetype='image/jpeg')
+    
+    file = service.files().create(
+        body=file_metadata,
+        media_body=media,
+        fields='id, webViewLink, webContentLink'
+    ).execute()
+    
+    # Make the file publicly accessible
+    permission = {
+        'type': 'anyone',
+        'role': 'reader'
+    }
+    service.permissions().create(
+        fileId=file.get('id'),
+        body=permission
+    ).execute()
+    
+    # Return direct link to image
+    file_id = file.get('id')
+    direct_link = f"https://drive.google.com/uc?export=view&id={file_id}"
+    
+    print(f"Uploaded to Drive: {filename} -> {direct_link}")
+    return direct_link
+
+def find_product_row_in_sheet(product_name):
+    """Find the row number for a given product name in the sheet."""
+    creds = get_google_credentials()
+    service = build('sheets', 'v4', credentials=creds)
+    
+    # Read all product names from column A
+    range_name = f"{SHEET_NAME}!A:A"
+    result = service.spreadsheets().values().get(
+        spreadsheetId=SPREADSHEET_ID,
+        range=range_name
+    ).execute()
+    
+    values = result.get('values', [])
+    
+    for idx, row in enumerate(values):
+        if row and row[0].strip() == product_name.strip():
+            return idx + 1  # Sheets are 1-indexed
+    
+    return None
+
+def update_sheet_with_links(product_name, image_links):
+    """Update the Google Sheet with image links for a product."""
+    creds = get_google_credentials()
+    service = build('sheets', 'v4', credentials=creds)
+    
+    row_number = find_product_row_in_sheet(product_name)
+    
+    if row_number is None:
+        print(f"Warning: Product '{product_name}' not found in sheet. Skipping sheet update.")
+        return
+    
+    # Convert column index to letter
+    def col_to_letter(col_idx):
+        result = ""
+        while col_idx >= 0:
+            result = chr(col_idx % 26 + ord('A')) + result
+            col_idx = col_idx // 26 - 1
+        return result
+    
+    # Update cells starting from COL_NEW_IMAGES_START
+    start_col = col_to_letter(COL_NEW_IMAGES_START)
+    end_col = col_to_letter(COL_NEW_IMAGES_START + len(image_links) - 1)
+    range_name = f"{SHEET_NAME}!{start_col}{row_number}:{end_col}{row_number}"
+    
+    # Prepare the values as a single row
+    values = [image_links]
+    
+    body = {
+        'values': values
+    }
+    
+    result = service.spreadsheets().values().update(
+        spreadsheetId=SPREADSHEET_ID,
+        range=range_name,
+        valueInputOption='RAW',
+        body=body
+    ).execute()
+    
+    print(f"Updated {result.get('updatedCells')} cells in sheet for product: {product_name}")
+
 # --- Helper Functions ---
 
 def setup_driver():
@@ -153,10 +300,6 @@ def setup_driver():
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--start-maximized")
     options.add_argument("--disable-blink-features=AutomationControlled")
-    
-    # Attempt to use a user data dir to save login session if desired, 
-    # but for now we will rely on manual login for the first run or an already logged in state if we can hook into it.
-    # To make it easier for the user, we will just start a clean session and ask them to log in.
     
     driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
     return driver
@@ -174,32 +317,17 @@ def clean_filename(filename):
     return "".join([c for c in filename if c.isalpha() or c.isdigit() or c in (' ', '-', '_')]).rstrip()
 
 def download_latest_image(driver, save_path):
-    # This is tricky in Gemini as there isn't a direct "download" link always easily accessible 
-    # without hovering or clicking.
-    # For now, we will try to find the generated image element and grab the src.
-    # BUT user wants to DOWNLOAD it.
-    # Gemini usually generates images in the chat.
-    # We might need to right-click -> save as (hard to automate)
-    # OR find the image URL and download it with requests (easier).
-    
-    # Strategy: Find the last generated image container.
-    # In Gemini, images usually have an 'img' tag.
-    # We'll wait for the generation to complete.
-    
+    """Download the latest generated image from Gemini."""
     # NOTE: We do NOT catch exceptions here. We let them bubble up to the main retry loop.
     # This ensures that if download fails, we retry the whole process.
     
     # Wait for generation. The "Generating..." animation or text usually goes away.
-    # We'll stick to a hard sleep to be safe for now, as indicators vary.
     time.sleep(15) 
     
     # Find all images in the conversation
     images = driver.find_elements(By.TAG_NAME, "img")
     
-    # Filter for likely generated images (usually large ones, or specific classes if we knew them)
-    # Assuming the last large image added is the result.
-    # This is heuristics-based.
-    
+    # Filter for likely generated images
     target_img_url = None
     for img in reversed(images):
         src = img.get_attribute("src")
@@ -250,6 +378,24 @@ def type_text(driver, element, text):
         element.send_keys(Keys.SHIFT + Keys.ENTER) # New line without sending
 
 def main():
+    # Check Google API setup
+    if not DRIVE_FOLDER_ID:
+        print("WARNING: DRIVE_FOLDER_ID is not set in the configuration!")
+        print("Images will be uploaded to the root of your Drive.")
+        response = input("Continue anyway? (y/n): ")
+        if response.lower() != 'y':
+            return
+    
+    # Test Google credentials
+    try:
+        print("Testing Google API credentials...")
+        get_google_credentials()
+        print("✓ Google API credentials validated successfully!")
+    except Exception as e:
+        print(f"ERROR: Failed to authenticate with Google API: {e}")
+        print("Please follow the instructions in SETUP_GOOGLE_API.md")
+        return
+    
     images = recursive_find_images(INPUT_DIR)
     if not images:
         print(f"No images found in {INPUT_DIR}")
@@ -268,7 +414,9 @@ def main():
     for index, image_path in enumerate(images):
         if index < 31:
             continue
+        print(f"\n{'='*60}")
         print(f"Processing {index + 1}/{len(images)}: {os.path.basename(image_path)}")
+        print(f"{'='*60}\n")
         
         retry_count = 0
         max_retries = 50
@@ -276,12 +424,10 @@ def main():
         while retry_count < max_retries:
             try:
                 # Refresh page for each new image to ensure clean state (New Chat)
-                # We do this inside the retry loop so that if we retry, we start fresh again.
                 if index > 0 or retry_count > 0:
                      driver.get(GEMINI_URL)
                      time.sleep(3) # Wait for page load
 
-                
                 # Create a folder for this image's results
                 original_name = os.path.splitext(os.path.basename(image_path))[0]
                 safe_name = clean_filename(original_name)[:50] 
@@ -290,10 +436,10 @@ def main():
                 if not os.path.exists(image_output_dir):
                     os.makedirs(image_output_dir)
 
+                # Track all generated image links
+                all_image_links = []
+
                 # --- Upload Image Phase ---
-                # 1. Click the "Add files" or "Plus" button to open the menu
-                # Gemini's interface can vary, usually it's a plus icon.
-                # We look for a button with 'Add' in aria-label or specific icon classes.
                 print("Locating 'Add' button...")
                 add_button = None
                 possible_xpaths = [
@@ -340,10 +486,8 @@ def main():
                     else:
                         print("Could not find 'Upload files' option...")
                 
-                # Find the file input - retry if needed
-                file_input = None
+                # Find the file input
                 file_input = driver.find_element(By.XPATH, "//input[@type='file']")
-
                 file_input.send_keys(image_path)
                 print("Image path sent to input.")
                 
@@ -354,45 +498,108 @@ def main():
                 except:
                     pass
                 print("Image uploading...")
-                time.sleep(5) # Wait for upload to process (image thumbnail appearance)
+                time.sleep(5) # Wait for upload to process
                 
-
-                # --- Prompting Phase ---
+                # --- Prompting Phase with Variations ---
                 for prompt_idx, prompt in enumerate(PROMPTS):
-                    # Find input box using accessible role or class
-                    input_box = wait.until(
-                        EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
-                    )
+                    print(f"\n--- Prompt {prompt_idx + 1}/{len(PROMPTS)} ---")
                     
-                    # Type prompt using Actions
-                    type_text(driver, input_box, prompt)
-                    time.sleep(1)
-                    
-                    # Send
-                    # Look for send button explicitly
-                    send_button = None
-                    try:
-                         send_button = driver.find_element(By.XPATH, "//button[contains(@aria-label, 'Send')] | //button//mat-icon[text()='send']")
-                    except:
-                         pass
-                         
-                    if send_button:
-                         click_element(driver, send_button)
-                    else:
-                         # Fallback to Enter key if button not found
-                         input_box.send_keys(Keys.ENTER)
+                    for variation in range(VARIATIONS_PER_PROMPT):
+                        print(f"Generating variation {variation + 1}/{VARIATIONS_PER_PROMPT}...")
+                        
+                        # For variations 2 and 3, we need to refresh and re-upload
+                        if variation > 0:
+                            driver.get(GEMINI_URL)
+                            time.sleep(3)
+                            
+                            # Re-upload image
+                            add_button = None
+                            for xpath in possible_xpaths:
+                                try:
+                                    add_button = driver.find_element(By.XPATH, xpath)
+                                    if add_button.is_displayed():
+                                        break
+                                except:
+                                    continue
+                            
+                            if add_button:
+                                click_element(driver, add_button)
+                                time.sleep(1)
+                                
+                                upload_option = None
+                                for path in upload_xpaths:
+                                    try:
+                                        elem = driver.find_element(By.XPATH, path)
+                                        if elem.is_displayed():
+                                            upload_option = elem
+                                            break
+                                    except:
+                                        continue
+                                        
+                                if upload_option:
+                                    click_element(driver, upload_option)
+                                    time.sleep(1)
+                            
+                            file_input = driver.find_element(By.XPATH, "//input[@type='file']")
+                            file_input.send_keys(image_path)
+                            
+                            try:
+                                ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+                            except:
+                                pass
+                            time.sleep(5)
+                        
+                        # Find input box
+                        input_box = wait.until(
+                            EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
+                        )
+                        
+                        # Type prompt
+                        type_text(driver, input_box, prompt)
+                        time.sleep(1)
+                        
+                        # Send
+                        send_button = None
+                        try:
+                            send_button = driver.find_element(By.XPATH, "//button[contains(@aria-label, 'Send')] | //button//mat-icon[text()='send']")
+                        except:
+                            pass
+                            
+                        if send_button:
+                            click_element(driver, send_button)
+                        else:
+                            input_box.send_keys(Keys.ENTER)
 
-                    print(f"Sent Prompt {prompt_idx + 1}...")
-                    
-                    # Wait for generation to finish
-                    time.sleep(20) 
-                    
-                    # Save result
-                    save_name = f"prompt_{prompt_idx + 1}.jpg"
-                    save_path = os.path.join(image_output_dir, save_name)
-                    download_latest_image(driver, save_path)
+                        print(f"Sent Prompt {prompt_idx + 1}, Variation {variation + 1}...")
+                        
+                        # Wait for generation to finish
+                        time.sleep(20) 
+                        
+                        # Save result locally (temporarily)
+                        save_name = f"prompt_{prompt_idx + 1}_var_{variation + 1}.jpg"
+                        save_path = os.path.join(image_output_dir, save_name)
+                        download_latest_image(driver, save_path)
+                        
+                        # Upload to Google Drive
+                        drive_filename = f"{safe_name}_p{prompt_idx + 1}_v{variation + 1}.jpg"
+                        drive_link = upload_to_drive(save_path, drive_filename, DRIVE_FOLDER_ID)
+                        all_image_links.append(drive_link)
+                        
+                        # Delete local file to save space
+                        os.remove(save_path)
+                        print(f"Deleted local temporary file: {save_path}")
+                
+                # Update Google Sheet with all links
+                print(f"\nUpdating Google Sheet with {len(all_image_links)} image links...")
+                update_sheet_with_links(safe_name, all_image_links)
+                
+                # Clean up the temporary folder
+                if os.path.exists(image_output_dir):
+                    shutil.rmtree(image_output_dir)
+                    print(f"Cleaned up temporary folder: {image_output_dir}")
                 
                 # If we get here without exception, success!
+                print(f"\n✓ Successfully processed image {index + 1}")
                 break
 
             except Exception as e:
@@ -408,7 +615,9 @@ def main():
                 print("Waiting 30 seconds before retrying...")
                 time.sleep(30)
 
-    print("Done!")
+    print("\n" + "="*60)
+    print("All images processed successfully!")
+    print("="*60)
     driver.quit()
 
 if __name__ == "__main__":
