@@ -4,6 +4,7 @@ import time
 import shutil
 import pickle
 import requests
+from PIL import Image
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
@@ -362,6 +363,41 @@ def setup_driver():
 def clean_filename(filename):
     return "".join([c for c in filename if c.isalpha() or c.isdigit() or c in (' ', '-', '_')]).rstrip()
 
+def remove_gemini_logo(image_path):
+    """Remove Gemini logo from image by cropping the bottom-right corner.
+    
+    Args:
+        image_path: Path to the image file
+    
+    Returns:
+        True if processing succeeded, False otherwise
+    """
+    try:
+        img = Image.open(image_path)
+        width, height = img.size
+        
+        # Gemini logo is typically in bottom-right corner
+        # Crop out bottom 50 pixels and right 100 pixels to remove it
+        # Adjust these values if logo is larger/smaller
+        crop_bottom = 50  # pixels to crop from bottom
+        crop_right = 100   # pixels to crop from right
+        
+        # Only crop if image is large enough
+        if width > crop_right and height > crop_bottom:
+            # Crop: (left, top, right, bottom)
+            cropped = img.crop((0, 0, width - crop_right, height - crop_bottom))
+            
+            # Save back to same path
+            cropped.save(image_path, quality=95)
+            print(f"Removed logo area from image ({crop_right}x{crop_bottom} pixels)")
+            return True
+        else:
+            print(f"Image too small to crop logo area ({width}x{height})")
+            return False
+    except Exception as e:
+        print(f"Error removing logo: {e}")
+        return False
+
 def download_latest_image(driver, save_path):
     """Download the latest generated image from Gemini."""
     time.sleep(15) 
@@ -415,6 +451,119 @@ def type_text(driver, element, text):
         element.send_keys(line)
         element.send_keys(Keys.SHIFT + Keys.ENTER)
 
+def show_menu_and_get_selection(products):
+    """Show interactive menu and get user's processing selection.
+    
+    Returns:
+        tuple: (start_index, end_index, mode_description)
+    """
+    print("\n" + "="*60)
+    print("🚀 GEMINI AUTOMATION TOOL")
+    print("="*60)
+    print(f"\nTotal products in sheet: {len(products)}")
+    print("\nWhat would you like to do?")
+    print("\n1. Process ALL products (from beginning)")
+    print("2. Start from a specific INDEX")
+    print("3. Process a SPECIFIC product by name")
+    print("4. Process a RANGE of products")
+    print("\nEnter your choice (1-4): ", end='')
+    
+    choice = input().strip()
+    
+    # Estimated time per product (in minutes)
+    # 9 images × ~2 min per image = ~18 minutes per product
+    TIME_PER_PRODUCT = 18
+    
+    if choice == '1':
+        # Process all
+        start_idx = 0
+        end_idx = len(products)
+        total_products = len(products)
+        mode = "Processing ALL products"
+        
+    elif choice == '2':
+        # Start from specific index
+        print(f"\nEnter starting index (0 to {len(products)-1}): ", end='')
+        start_idx = int(input().strip())
+        end_idx = len(products)
+        total_products = end_idx - start_idx
+        mode = f"Processing from index {start_idx} to end"
+        
+    elif choice == '3':
+        # Specific product by name
+        print("\nEnter product name (or part of it): ", end='')
+        search_name = input().strip().lower()
+        
+        # Find matching products
+        matches = []
+        for idx, product in enumerate(products):
+            if search_name in product['name'].lower():
+                matches.append((idx, product))
+        
+        if not matches:
+            print(f"\n❌ No products found matching '{search_name}'")
+            print("Please try again.\n")
+            return show_menu_and_get_selection(products)
+        
+        if len(matches) == 1:
+            start_idx = matches[0][0]
+            end_idx = start_idx + 1
+            total_products = 1
+            mode = f"Processing single product: {matches[0][1]['name']}"
+        else:
+            print(f"\nFound {len(matches)} matching products:")
+            for i, (idx, product) in enumerate(matches[:10]):
+                print(f"  {i+1}. [{idx}] {product['name']}")
+            if len(matches) > 10:
+                print(f"  ... and {len(matches) - 10} more")
+            
+            print(f"\nEnter number to select (1-{min(len(matches), 10)}), or 'all' to process all matches: ", end='')
+            selection = input().strip()
+            
+            if selection.lower() == 'all':
+                start_idx = matches[0][0]
+                end_idx = matches[-1][0] + 1
+                total_products = len(matches)
+                mode = f"Processing all {len(matches)} matching products"
+            else:
+                selected = matches[int(selection) - 1]
+                start_idx = selected[0]
+                end_idx = start_idx + 1
+                total_products = 1
+                mode = f"Processing single product: {selected[1]['name']}"
+    
+    elif choice == '4':
+        # Range
+        print(f"\nEnter starting index (0 to {len(products)-1}): ", end='')
+        start_idx = int(input().strip())
+        print(f"Enter ending index ({start_idx + 1} to {len(products)-1}): ", end='')
+        end_idx = int(input().strip()) + 1
+        total_products = end_idx - start_idx
+        mode = f"Processing range: index {start_idx} to {end_idx-1}"
+    
+    else:
+        print("\n❌ Invalid choice. Please try again.\n")
+        return show_menu_and_get_selection(products)
+    
+    # Calculate estimated time
+    total_minutes = total_products * TIME_PER_PRODUCT
+    hours = total_minutes // 60
+    minutes = total_minutes % 60
+    
+    print("\n" + "="*60)
+    print(f"📋 {mode}")
+    print(f"📊 Products to process: {total_products}")
+    print(f"⏱️  Estimated time: {hours}h {minutes}m" if hours > 0 else f"⏱️  Estimated time: {minutes} minutes")
+    print("="*60)
+    print("\nProceed? (y/n): ", end='')
+    
+    confirm = input().strip().lower()
+    if confirm != 'y':
+        print("\n❌ Cancelled by user.\n")
+        return None, None, None
+    
+    return start_idx, end_idx, mode
+
 def main():
     # Check Google API setup
     if not DRIVE_FOLDER_ID:
@@ -441,11 +590,23 @@ def main():
     # Get all products from sheet
     print("\nReading products from Google Sheet...")
     products = get_all_products_from_sheet()
-    print(f"Found {len(products)} products to process from sheet.\n")
     
     if not products:
         print("No products found in sheet with valid names and old_image paths!")
         return
+    
+    # Show menu and get selection
+    start_idx, end_idx, mode_description = show_menu_and_get_selection(products)
+    
+    if start_idx is None:
+        # User cancelled
+        return
+    
+    # Filter products based on selection
+    selected_products = products[start_idx:end_idx]
+    
+    print(f"\n✅ {mode_description}")
+    print(f"Will process {len(selected_products)} product(s)\n")
 
     driver = setup_driver()
     wait = WebDriverWait(driver, 10)
@@ -455,13 +616,15 @@ def main():
     print("Please log in to Google Gemini if you haven't already.")
     input("Press Enter here in the terminal once you are logged in and ready to start...")
     
-    for index, product in enumerate(products):
-        if index < 31:  # Skip processing already done
-            continue
-            
+    # Track start time for progress estimation
+    import datetime
+    start_time = datetime.datetime.now()
+    
+    for list_index, product in enumerate(selected_products):
+        actual_index = start_idx + list_index  # Actual index in full list
         print(f"\n{'='*60}")
-        print(f"Processing {index + 1}/{len(products)}: {product['name']}")
-        print(f"Row: {product['row_number']} | NO: {product['no']}")
+        print(f"Processing {list_index + 1}/{len(selected_products)}: {product['name']}")
+        print(f"Actual index: {actual_index} | Row: {product['row_number']} | NO: {product['no']}")
         print(f"{'='*60}\n")
         
         retry_count = 0
@@ -470,78 +633,91 @@ def main():
         while retry_count < max_retries:
             try:
                 # Refresh for clean state
-                if index > 0 or retry_count > 0:
+                if list_index > 0 or retry_count > 0:
                      driver.get(GEMINI_URL)
                      time.sleep(3)
 
-                # Download the source image from old_image_path
+                # Prepare source image reference
                 safe_name = clean_filename(product['name'])[:50]
-                source_image_path = os.path.join(TEMP_DOWNLOAD_DIR, f"{safe_name}_source.jpg")
+                old_image_path = product['old_image_path']
                 
-                if not download_image_from_path(product['old_image_path'], source_image_path):
-                    raise Exception(f"Could not download source image: {product['old_image_path']}")
+                # Check if OLD_IMAGE is a Google Drive link
+                is_drive_link = 'drive.google.com' in old_image_path
                 
                 # Create temp folder for outputs
-                image_output_dir = os.path.join(OUTPUT_BASE_DIR, f"{index}_{safe_name}")
+                image_output_dir = os.path.join(OUTPUT_BASE_DIR, f"{actual_index}_{safe_name}")
                 if not os.path.exists(image_output_dir):
                     os.makedirs(image_output_dir)
 
-                # Upload source image to Gemini
-                print("Locating 'Add' button...")
-                add_button = None
-                possible_xpaths = [
-                    "//button[contains(@aria-label, 'upload')]",
-                    "//button[contains(@aria-label, 'Add')]",
-                    "//mat-icon[text()='add']/ancestor::button"
-                ]
-                
-                for xpath in possible_xpaths:
-                    try:
-                        add_button = driver.find_element(By.XPATH, xpath)
-                        if add_button.is_displayed():
-                            break
-                    except:
-                        continue
-                
-                if add_button:
-                    click_element(driver, add_button)
-                    time.sleep(1)
+                # Provide source image to Gemini
+                if is_drive_link:
+                    print(f"Using Google Drive link directly: {old_image_path}")
+                    # Don't upload - we'll paste the link with each prompt
+                    source_reference = old_image_path
+                    use_link_mode = True
+                else:
+                    print(f"Downloading and uploading local file: {old_image_path}")
+                    # Download and upload the file
+                    source_image_path = os.path.join(TEMP_DOWNLOAD_DIR, f"{safe_name}_source.jpg")
                     
-                    print("Clicking 'Upload files'...")
-                    upload_option = None
-                    upload_xpaths = [
-                        "//div[text()='Upload files']",
-                        "//span[text()='Upload files']",
-                        "//div[contains(text(), 'Upload files')]",
-                        "//span[contains(text(), 'Upload files')]",
-                        "//div[contains(@aria-label, 'Upload files')]"
+                    if not download_image_from_path(old_image_path, source_image_path):
+                        raise Exception(f"Could not download source image: {old_image_path}")
+                    
+                    # Upload to Gemini
+                    print("Locating 'Add' button...")
+                    add_button = None
+                    possible_xpaths = [
+                        "//button[contains(@aria-label, 'upload')]",
+                        "//button[contains(@aria-label, 'Add')]",
+                        "//mat-icon[text()='add']/ancestor::button"
                     ]
                     
-                    for path in upload_xpaths:
+                    for xpath in possible_xpaths:
                         try:
-                            elem = driver.find_element(By.XPATH, path)
-                            if elem.is_displayed():
-                                upload_option = elem
+                            add_button = driver.find_element(By.XPATH, xpath)
+                            if add_button.is_displayed():
                                 break
                         except:
                             continue
-                            
-                    if upload_option:
-                        click_element(driver, upload_option)
+                    
+                    if add_button:
+                        click_element(driver, add_button)
                         time.sleep(1)
-                    else:
-                        print("Could not find 'Upload files' option...")
-                
-                # Upload the source image
-                file_input = driver.find_element(By.XPATH, "//input[@type='file']")
-                file_input.send_keys(source_image_path)
-                print("Source image sent to Gemini.")
-                
-                try:
-                    ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                except:
-                    pass
-                time.sleep(5)
+                        
+                        upload_option = None
+                        upload_xpaths = [
+                            "//div[text()='Upload files']",
+                            "//span[text()='Upload files']",
+                            "//div[contains(text(), 'Upload files')]",
+                            "//span[contains(text(), 'Upload files')]",
+                            "//div[contains(@aria-label, 'Upload files')]"
+                        ]
+                        
+                        for path in upload_xpaths:
+                            try:
+                                elem = driver.find_element(By.XPATH, path)
+                                if elem.is_displayed():
+                                    upload_option = elem
+                                    break
+                            except:
+                                continue
+                                
+                        if upload_option:
+                            click_element(driver, upload_option)
+                            time.sleep(1)
+                    
+                    file_input = driver.find_element(By.XPATH, "//input[@type='file']")
+                    file_input.send_keys(source_image_path)
+                    print("Source image uploaded to Gemini.")
+                    
+                    try:
+                        ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+                    except:
+                        pass
+                    time.sleep(5)
+                    
+                    source_reference = None
+                    use_link_mode = False
                 
                 # Generate variations for each prompt
                 for prompt_idx, prompt in enumerate(PROMPTS):
@@ -550,13 +726,44 @@ def main():
                     for variation in range(VARIATIONS_PER_PROMPT):
                         print(f"Generating variation {variation + 1}/{VARIATIONS_PER_PROMPT}...")
                         
-                        # For variations 2 and 3, refresh and re-upload
+                        # For variations 2 and 3, refresh to new chat
                         if variation > 0:
                             driver.get(GEMINI_URL)
                             time.sleep(3)
+                        
+                        # Find input box
+                        input_box = wait.until(
+                            EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
+                        )
+                        
+                        # If using Drive link mode, add from Drive using the link
+                        if use_link_mode:
+                            # First, try to close any open lightbox/overlay that might be blocking the UI
+                            try:
+                                print("Checking for and closing any UI overlays...")
+                                # Press Escape to close lightbox
+                                ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+                                time.sleep(0.5)
+                                # Try clicking outside any overlay
+                                try:
+                                    body = driver.find_element(By.TAG_NAME, "body")
+                                    ActionChains(driver).move_to_element_with_offset(body, 10, 10).click().perform()
+                                    time.sleep(0.5)
+                                except:
+                                    pass
+                            except:
+                                pass
                             
-                            # Re-upload source image
+                            print("Adding file from Google Drive...")
+                            
+                            # Click the + button
                             add_button = None
+                            possible_xpaths = [
+                                "//button[contains(@aria-label, 'upload')]",
+                                "//button[contains(@aria-label, 'Add')]",
+                                "//mat-icon[text()='add']/ancestor::button"
+                            ]
+                            
                             for xpath in possible_xpaths:
                                 try:
                                     add_button = driver.find_element(By.XPATH, xpath)
@@ -569,34 +776,168 @@ def main():
                                 click_element(driver, add_button)
                                 time.sleep(1)
                                 
-                                upload_option = None
-                                for path in upload_xpaths:
+                                # Click "Add from Drive" option
+                                print("Clicking 'Add from Drive'...")
+                                drive_option = None
+                                drive_xpaths = [
+                                    "//div[text()='Add from Drive']",
+                                    "//span[text()='Add from Drive']",
+                                    "//div[contains(text(), 'Google Drive')]",
+                                    "//span[contains(text(), 'Google Drive')]"
+                                ]
+                                
+                                for path in drive_xpaths:
                                     try:
                                         elem = driver.find_element(By.XPATH, path)
                                         if elem.is_displayed():
-                                            upload_option = elem
+                                            drive_option = elem
                                             break
                                     except:
                                         continue
+                                
+                                if drive_option:
+                                    click_element(driver, drive_option)
+                                    time.sleep(2)
+                                    
+                                    # Wait for Drive picker iframe to load
+                                    print("Waiting for Drive picker...")
+                                    time.sleep(2)
+                                    
+                                    # Switch to the Drive picker iframe
+                                    try:
+                                        iframes = driver.find_elements(By.TAG_NAME, "iframe")
+                                        drive_iframe = None
+                                        for iframe in iframes:
+                                            src = iframe.get_attribute("src")
+                                            if src and "docs.google.com/picker" in src:
+                                                drive_iframe = iframe
+                                                break
                                         
-                                if upload_option:
-                                    click_element(driver, upload_option)
-                                    time.sleep(1)
+                                        if drive_iframe:
+                                            driver.switch_to.frame(drive_iframe)
+                                            print("Switched to Drive picker iframe")
+                                            time.sleep(1)
+                                            
+                                            # Find the search box and paste the Drive link
+                                            print("Pasting Drive link in search...")
+                                            search_box = None
+                                            search_xpaths = [
+                                                "//input[@type='text']",
+                                                "//input[@aria-label='Search']",
+                                                "//input[contains(@placeholder, 'Search')]",
+                                                "//input"
+                                            ]
+                                            
+                                            for xpath in search_xpaths:
+                                                try:
+                                                    search_box = driver.find_element(By.XPATH, xpath)
+                                                    if search_box.is_displayed():
+                                                        break
+                                                except:
+                                                    continue
+                                            
+                                            if search_box:
+                                                search_box.click()
+                                                time.sleep(0.5)
+                                                search_box.clear()
+                                                search_box.send_keys(source_reference)
+                                                time.sleep(0.5)
+                                                # Press Enter to search
+                                                search_box.send_keys(Keys.ENTER)
+                                                print("Pressed Enter to search")
+                                                time.sleep(3)  # Wait for search results to appear
+                                                
+                                                # Click on the file result to select it
+                                                print("Clicking on file result to select...")
+                                                try:
+                                                    # Try various selectors for the file item
+                                                    file_result = None
+                                                    file_selectors = [
+                                                        "//div[contains(@class, 'picker-photo-album-photo-item')]",
+                                                        "//div[contains(@role, 'option')]",
+                                                        "//div[contains(@class, 'picker-item')]",
+                                                        "//div[contains(@data-id, '')][@role='option']"
+                                                    ]
+                                                    
+                                                    for selector in file_selectors:
+                                                        try:
+                                                            file_result = driver.find_element(By.XPATH, selector)
+                                                            if file_result.is_displayed():
+                                                                break
+                                                        except:
+                                                            continue
+                                                    
+                                                    if file_result:
+                                                        click_element(driver, file_result)
+                                                        print("Clicked on file result")
+                                                        time.sleep(2)  # Wait for Insert button to appear
+                                                    else:
+                                                        print("Warning: Could not find file result to click")
+                                                except Exception as e:
+                                                    print(f"Error clicking file result: {e}")
+                                                
+                                                # Now click Insert button (should appear bottom-right after selecting file)
+                                                print("Looking for Insert button...")
+                                                time.sleep(1)  # Extra wait for button to appear
+                                                try:
+                                                    # Try multiple selectors for Insert button
+                                                    insert_button = None
+                                                    insert_selectors = [
+                                                        "//button[contains(text(), 'Insert')]",
+                                                        "//button[contains(text(), 'Select')]",
+                                                        "//button[contains(@aria-label, 'Insert')]",
+                                                        "//button[@name='ok']",
+                                                        "//button[contains(@class, 'picker-insert')]"
+                                                    ]
+                                                    
+                                                    for selector in insert_selectors:
+                                                        try:
+                                                            insert_button = driver.find_element(By.XPATH, selector)
+                                                            if insert_button.is_displayed() and insert_button.is_enabled():
+                                                                print(f"Found Insert button with selector: {selector}")
+                                                                break
+                                                        except:
+                                                            continue
+                                                    
+                                                    if insert_button:
+                                                        click_element(driver, insert_button)
+                                                        print("✓ Clicked Insert button")
+                                                        time.sleep(2)
+                                                    else:
+                                                        print("WARNING: Could not find Insert button!")
+                                                        # Try to find any button and print them for debugging
+                                                        all_buttons = driver.find_elements(By.TAG_NAME, "button")
+                                                        print(f"Found {len(all_buttons)} buttons in iframe")
+                                                        for btn in all_buttons[:5]:  # Print first 5
+                                                            try:
+                                                                print(f"  Button text: '{btn.text}' | aria-label: '{btn.get_attribute('aria-label')}'")
+                                                            except:
+                                                                pass
+                                                except Exception as e:
+                                                    print(f"Error finding/clicking Insert button: {e}")
+
+
+
+                                            else:
+                                                print("Warning: Could not find search box in Drive picker iframe")
+                                            
+                                            # Switch back to main content
+                                            driver.switch_to.default_content()
+                                            print("Switched back to main content")
+                                        else:
+                                            print("Warning: Could not find Drive picker iframe")
+                                    except Exception as e:
+                                        print(f"Error interacting with Drive picker: {e}")
+                                        driver.switch_to.default_content()  # Make sure we switch back
+                                else:
+                                    print("Warning: Could not find 'Add from Drive' option")
                             
-                            file_input = driver.find_element(By.XPATH, "//input[@type='file']")
-                            file_input.send_keys(source_image_path)
-                            
-                            try:
-                                ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                            except:
-                                pass
-                            time.sleep(5)
+                            # Get input box again after adding file
+                            input_box = wait.until(
+                                EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
+                            )
                         
-                        # Find input box and type prompt
-                        input_box = wait.until(
-                            EC.presence_of_element_located((By.XPATH, "//div[@role='textbox'] | //div[@contenteditable='true']"))
-                        )
-                        
+                        # Type the prompt
                         type_text(driver, input_box, prompt)
                         time.sleep(1)
                         
@@ -621,6 +962,9 @@ def main():
                         save_path = os.path.join(image_output_dir, save_name)
                         download_latest_image(driver, save_path)
                         
+                        # Remove Gemini logo before uploading
+                        remove_gemini_logo(save_path)
+                        
                         # Upload to Google Drive
                         drive_filename = f"{safe_name}_p{prompt_idx + 1}_v{variation + 1}.jpg"
                         drive_link = upload_to_drive(save_path, drive_filename, DRIVE_FOLDER_ID)
@@ -632,6 +976,13 @@ def main():
                         # Delete local file
                         os.remove(save_path)
                         print(f"Deleted local temporary file: {save_path}")
+                    
+                    # After completing all variations for this prompt, start a new chat for the next prompt
+                    if prompt_idx < len(PROMPTS) - 1:  # Don't refresh after the last prompt
+                        print(f"\n✓ Completed all variations for Prompt {prompt_idx + 1}")
+                        print("Starting new chat for next prompt...")
+                        driver.get(GEMINI_URL)
+                        time.sleep(3)
                 
                 # Clean up
                 if os.path.exists(image_output_dir):
@@ -639,19 +990,35 @@ def main():
                 if os.path.exists(source_image_path):
                     os.remove(source_image_path)
                 
-                print(f"\n✓ Successfully processed product: {product['name']}")
+                print(f"\n✅ Successfully processed product: {product['name']}")
+                
+                # Show progress and time estimates
+                elapsed = datetime.datetime.now() - start_time
+                completed = list_index + 1
+                remaining = len(selected_products) - completed
+                
+                if completed > 0:
+                    avg_time_per_product = elapsed.total_seconds() / completed
+                    estimated_remaining = datetime.timedelta(seconds=avg_time_per_product * remaining)
+                    
+                    print(f"\n📊 PROGRESS: {completed}/{len(selected_products)} products completed")
+                    print(f"⏱️  Elapsed time: {str(elapsed).split('.')[0]}")
+                    if remaining > 0:
+                        print(f"⏱️  Estimated remaining: {str(estimated_remaining).split('.')[0]}")
+                    print("")
+                
                 break
 
             except Exception as e:
                 retry_count += 1
-                print(f"Error processing product {index} (Attempt {retry_count}/{max_retries}): {e}")
+                print(f"Error processing product {actual_index} (Attempt {retry_count}/{max_retries}): {e}")
                 
                 if retry_count >= max_retries:
-                    print(f"FAILED: Could not process product at index {index} after {max_retries} attempts.")
+                    print(f"FAILED: Could not process product at index {actual_index} after {max_retries} attempts.")
                     print(f"Product: {product['name']}")
-                    print(f"Returning stop index: {index}")
+                    print(f"Returning stop index: {actual_index}")
                     driver.quit()
-                    return index
+                    return actual_index
                 
                 print("Waiting 30 seconds before retrying...")
                 time.sleep(30)
