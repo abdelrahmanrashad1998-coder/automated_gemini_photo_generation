@@ -1,3 +1,33 @@
+# Directories
 /output
 /venv
+.venv
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# macOS
 .DS_Store
+
+# AI Models & Cache
+*.bin
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+diffusion_pytorch_model.*
+/models/
+/.cache/
+
+# Google API credentials
+token.pickle
+
+# Temporary files
+*.tmp
+*.log
+*.jpg
+*.png
+*.jpeg
+/cutts_cleaned/
+/temp/
