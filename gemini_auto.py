@@ -15,6 +15,14 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.common.action_chains import ActionChains
 from webdriver_manager.chrome import ChromeDriverManager
 
+# Threading for parallel processing
+import threading
+import queue
+
+# AI Logo Removal imports
+from diffusers import AutoPipelineForInpainting
+import torch
+
 # Google API imports
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -364,9 +372,11 @@ def clean_filename(filename):
     return "".join([c for c in filename if c.isalpha() or c.isdigit() or c in (' ', '-', '_')]).rstrip()
 
 def remove_gemini_logo(image_path):
-    """Remove Gemini logo from image using custom content-aware fill.
+    """Remove Gemini logo using AI-powered content-aware fill.
     
-    Uses patch-based sampling from surrounding areas for natural-looking results.
+    Uses Stable Diffusion inpainting model for photorealistic results.
+    Preserves original image size and uses a tight mask around the logo.
+    QUALITY FOCUSED: 25 steps, 768px, guidance 9.0 for best results.
     
     Args:
         image_path: Path to the image file
@@ -375,84 +385,292 @@ def remove_gemini_logo(image_path):
         True if processing succeeded, False otherwise
     """
     try:
-        import cv2
+        from diffusers import AutoPipelineForInpainting
+        import torch
         import numpy as np
         
-        # Read image with OpenCV
-        img = cv2.imread(image_path)
-        if img is None:
-            return False
+        # Try GPU first, with CPU fallback if OOM
+        use_gpu = True
         
-        height, width = img.shape[:2]
+        # Check if CUDA/MPS is available for GPU acceleration
+        if torch.cuda.is_available():
+            device = "cuda"
+            dtype = torch.float16
+            print("🤖 Using CUDA GPU for AI logo removal")
+        elif torch.backends.mps.is_available():
+            device = "mps"
+            dtype = torch.float32  # MPS has issues with float16
+            print("🤖 Using Apple Silicon GPU for AI logo removal")
+        else:
+            device = "cpu"
+            dtype = torch.float32
+            use_gpu = False
+            print("🤖 Using CPU for AI logo removal (slower)")
         
-        # Define logo area
-        logo_height = 120
-        logo_width = 200
+        try:
+            # Load the inpainting pipeline with optimizations
+            pipe = AutoPipelineForInpainting.from_pretrained(
+                "runwayml/stable-diffusion-inpainting",
+                torch_dtype=dtype,
+                safety_checker=None
+            )
+            
+            if use_gpu:
+                pipe = pipe.to(device)
+                
+                # AGGRESSIVE memory optimizations
+                pipe.enable_attention_slicing(1)  # Maximum slicing
+                pipe.enable_vae_slicing()  # Slice VAE for less memory
+                
+                # For MPS specifically, enable CPU offloading
+                if device == "mps":
+                    try:
+                        pipe.enable_model_cpu_offload()
+                    except:
+                        pass
+            
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower():
+                print("⚠️ GPU out of memory, falling back to CPU...")
+                device = "cpu"
+                dtype = torch.float32
+                use_gpu = False
+                
+                pipe = AutoPipelineForInpainting.from_pretrained(
+                    "runwayml/stable-diffusion-inpainting",
+                    torch_dtype=dtype,
+                    safety_checker=None
+                )
+            else:
+                raise
+        
+        # Load image
+        img = Image.open(image_path).convert("RGB")
+        original_width, original_height = img.size
+        
+        # For large images, process at lower resolution then upscale
+        max_dimension = 768  # QUALITY: 768px for better results
+        needs_resize = max(original_width, original_height) > max_dimension
+        
+        if needs_resize:
+            scale = max_dimension / max(original_width, original_height)
+            work_width = int(original_width * scale)
+            work_height = int(original_height * scale)
+            work_width = (work_width // 8) * 8
+            work_height = (work_height // 8) * 8
+            img_work = img.resize((work_width, work_height), Image.Resampling.LANCZOS)
+        else:
+            work_width = (original_width // 8) * 8
+            work_height = (original_height // 8) * 8
+            if work_width != original_width or work_height != original_height:
+                img_work = img.resize((work_width, work_height), Image.Resampling.LANCZOS)
+            else:
+                img_work = img
+        
+        # Calculate logo area (scaled if image was resized)
+        if needs_resize:
+            logo_height = int(90 * scale)
+            logo_width = int(160 * scale)
+        else:
+            logo_height = 90
+            logo_width = 160
+        
         offset_from_bottom = 5
         offset_from_right = 5
         
-        if width <= (logo_width + offset_from_right) or height <= (logo_height + offset_from_bottom):
-            return False
+        # Create mask
+        mask = Image.new("L", (work_width, work_height), 0)
+        mask_array = np.array(mask)
         
         # Calculate logo region
-        mask_top = height - logo_height - offset_from_bottom
-        mask_bottom = height - offset_from_bottom
-        mask_left = width - logo_width - offset_from_right
-        mask_right = width - offset_from_right
+        mask_top = work_height - logo_height - offset_from_bottom
+        mask_bottom = work_height - offset_from_bottom
+        mask_left = work_width - logo_width - offset_from_right
+        mask_right = work_width - offset_from_right
         
-        # Sample region from left side (mirror approach)
-        sample_width = logo_width
-        sample_left = max(0, mask_left - sample_width - 50)  # Sample from left with gap
-        sample_right = sample_left + sample_width
+        # Create feathered mask for smoother blending
+        core_height = int(logo_height * 0.7)
+        core_width = int(logo_width * 0.7)
         
-        # Get the sample patch
-        sample_patch = img[mask_top:mask_bottom, sample_left:sample_right].copy()
+        core_top = work_height - core_height - offset_from_bottom - int((logo_height - core_height) / 2)
+        core_bottom = core_top + core_height
+        core_left = work_width - core_width - offset_from_right - int((logo_width - core_width) / 2)
+        core_right = core_left + core_width
         
-        # Resize if needed to match logo area exactly
-        if sample_patch.shape[:2] != (mask_bottom - mask_top, mask_right - mask_left):
-            sample_patch = cv2.resize(sample_patch, (mask_right - mask_left, mask_bottom - mask_top))
+        mask_array[core_top:core_bottom, core_left:core_right] = 255
         
-        # Copy sample to logo area
-        result = img.copy()
-        result[mask_top:mask_bottom, mask_left:mask_right] = sample_patch
+        # Add feathered edges
+        feather_size = min(15, core_height // 4, core_width // 4)
+        for i in range(feather_size):
+            alpha = int(255 * (i / feather_size))
+            if core_left - i - 1 >= mask_left:
+                mask_array[core_top:core_bottom, core_left - i - 1] = alpha
+            if core_right + i < mask_right:
+                mask_array[core_top:core_bottom, core_right + i] = alpha
+            if core_top - i - 1 >= mask_top:
+                mask_array[core_top - i - 1, core_left:core_right] = alpha
+            if core_bottom + i < mask_bottom:
+                mask_array[core_bottom + i, core_left:core_right] = alpha
         
-        # Blend edges for seamless transition
-        blend_size = 15  # pixels to blend at edges
+        mask = Image.fromarray(mask_array)
         
-        # Blend left edge
-        for i in range(blend_size):
-            alpha = i / blend_size
-            result[mask_top:mask_bottom, mask_left + i] = \
-                (alpha * sample_patch[:, i] + (1 - alpha) * img[mask_top:mask_bottom, mask_left + i]).astype(np.uint8)
+        # Progress callback with per-step updates
+        num_steps = 25  # QUALITY: 25 steps for better results
+        print(f"🎨 AI logo removal ({num_steps} steps)...")
         
-        # Blend top edge  
-        for i in range(blend_size):
-            alpha = i / blend_size
-            result[mask_top + i, mask_left:mask_right] = \
-                (alpha * sample_patch[i, :] + (1 - alpha) * img[mask_top + i, mask_left:mask_right]).astype(np.uint8)
+        step_times = []
+        
+        def progress_callback(step, timestep, latents):
+            """Show progress for EVERY step with ETA"""
+            current_step = step + 1
+            percent = int(current_step / num_steps * 100)
+            
+            # Calculate ETA
+            if len(step_times) > 0:
+                avg_step_time = sum(step_times) / len(step_times)
+                remaining_steps = num_steps - current_step
+                eta_seconds = avg_step_time * remaining_steps
+                eta_str = f" | ETA: {int(eta_seconds)}s"
+            else:
+                eta_str = ""
+            
+            # Progress bar
+            bar_length = 20
+            filled = int(bar_length * current_step / num_steps)
+            bar = "█" * filled + "░" * (bar_length - filled)
+            
+            print(f"\r   [{bar}] {percent:3d}%{eta_str}", end="", flush=True)
+            
+            # Track step time
+            if hasattr(progress_callback, 'last_time'):
+                step_time = time.time() - progress_callback.last_time
+                step_times.append(step_time)
+            progress_callback.last_time = time.time()
+        
+        # Initialize timing
+        progress_callback.last_time = time.time()
+        
+        try:
+            # Generate inpainting with QUALITY SETTINGS
+            result = pipe(
+                prompt="seamless background continuation, photorealistic, high quality, natural lighting, coherent textures",
+                negative_prompt="text, logo, watermark, signature, artifacts, distortion, blurry",
+                image=img_work,
+                mask_image=mask,
+                num_inference_steps=num_steps,  # 25 steps for quality
+                guidance_scale=9.0,  # Strong prompt adherence
+                strength=0.99,  # High strength for complete logo removal
+                height=work_height,
+                width=work_width,
+                callback=progress_callback,
+                callback_steps=1  # Update on EVERY step
+            ).images[0]
+            
+            print(" ✓")
+            
+        except RuntimeError as e:
+            if "out of memory" in str(e).lower() and use_gpu:
+                print("\n⚠️ GPU OOM, retrying on CPU...")
+                
+                # Clear GPU memory
+                del pipe
+                if device == "mps":
+                    torch.mps.empty_cache()
+                elif device == "cuda":
+                    torch.cuda.empty_cache()
+                
+                # Reload on CPU
+                pipe = AutoPipelineForInpainting.from_pretrained(
+                    "runwayml/stable-diffusion-inpainting",
+                    torch_dtype=torch.float32,
+                    safety_checker=None
+                )
+                
+                result = pipe(
+                    prompt="seamless background continuation, photorealistic, high quality, natural lighting, coherent textures",
+                    negative_prompt="text, logo, watermark, signature, artifacts, distortion, blurry",
+                    image=img_work,
+                    mask_image=mask,
+                    num_inference_steps=num_steps,
+                    guidance_scale=9.0,
+                    strength=0.99,
+                    height=work_height,
+                    width=work_width,
+                    callback=progress_callback,
+                    callback_steps=1
+                ).images[0]
+                
+                print(" ✓")
+            else:
+                raise
+        
+        # Upscale back to original size if needed
+        if needs_resize or result.size != (original_width, original_height):
+            result = result.resize((original_width, original_height), Image.Resampling.LANCZOS)
         
         # Save result
-        cv2.imwrite(image_path, result, [cv2.IMWRITE_JPEG_QUALITY, 95])
-        print(f"✓ Removed logo (patch-based, {logo_width}x{logo_height})")
+        result.save(image_path, quality=95)
+        print(f"✅ Logo removed ({core_width}x{core_height})")
         return True
         
     except Exception as e:
-        print(f"Error removing logo: {e}")
-        # Fallback: try simple crop if patch method fails
+        print(f"⚠️ AI logo removal failed: {e}")
+        print("📝 Falling back to patch-based method...")
+        
+        # Fallback to patch-based method
         try:
-            from PIL import Image
-            img = Image.open(image_path)
-            width, height = img.size
-            crop_bottom = 120
-            crop_right = 200
-            if width > crop_right and height > crop_bottom:
-                cropped = img.crop((0, 0, width - crop_right, height - crop_bottom))
-                cropped.save(image_path, quality=95)
-                print(f"Used fallback crop method")
-                return True
-        except:
-            pass
-        return False
+            import cv2
+            import numpy as np
+            
+            img = cv2.imread(image_path)
+            if img is None:
+                return False
+            
+            height, width = img.shape[:2]
+            
+            logo_height = 120
+            logo_width = 200
+            offset_from_bottom = 5
+            offset_from_right = 5
+            
+            if width <= (logo_width + offset_from_right) or height <= (logo_height + offset_from_bottom):
+                return False
+            
+            mask_top = height - logo_height - offset_from_bottom
+            mask_bottom = height - offset_from_bottom
+            mask_left = width - logo_width - offset_from_right
+            mask_right = width - offset_from_right
+            
+            sample_width = logo_width
+            sample_left = max(0, mask_left - sample_width - 50)
+            sample_right = sample_left + sample_width
+            
+            sample_patch = img[mask_top:mask_bottom, sample_left:sample_right].copy()
+            
+            if sample_patch.shape[:2] != (mask_bottom - mask_top, mask_right - mask_left):
+                sample_patch = cv2.resize(sample_patch, (mask_right - mask_left, mask_bottom - mask_top))
+            
+            result = img.copy()
+            result[mask_top:mask_bottom, mask_left:mask_right] = sample_patch
+            
+            blend_size = 15
+            for i in range(blend_size):
+                alpha = i / blend_size
+                result[mask_top:mask_bottom, mask_left + i] = \
+                    (alpha * sample_patch[:, i] + (1 - alpha) * img[mask_top:mask_bottom, mask_left + i]).astype(np.uint8)
+            
+            for i in range(blend_size):
+                alpha = i / blend_size
+                result[mask_top + i, mask_left:mask_right] = \
+                    (alpha * sample_patch[i, :] + (1 - alpha) * img[mask_top + i, mask_left:mask_right]).astype(np.uint8)
+            
+            cv2.imwrite(image_path, result, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            print(f"✓ Removed logo (fallback patch-based method)")
+            return True
+            
+        except Exception as fallback_error:
+            print(f"❌ Fallback also failed: {fallback_error}")
+            return False
 
 def download_latest_image(driver, save_path):
     """Download the latest generated image from Gemini."""
@@ -620,6 +838,46 @@ def show_menu_and_get_selection(products):
     
     return start_idx, end_idx, mode
 
+def background_image_processor(task_queue, DRIVE_FOLDER_ID):
+    """Background worker that processes images in parallel.
+    
+    Handles logo removal, Drive upload, and sheet append while
+    Gemini is generating the next image.
+    """
+    while True:
+        task = task_queue.get()
+        
+        if task is None:  # Poison pill to stop the thread
+            task_queue.task_done()
+            break
+        
+        try:
+            save_path, drive_filename, product_row, link_index = task
+            
+            # Process in background while next image generates
+            print(f"\n🔄 Background: Processing {os.path.basename(save_path)}...")
+            
+            # Remove logo with progress
+            remove_gemini_logo(save_path)
+            
+            # Upload to Drive
+            print(f"📤 Uploading to Drive...")
+            drive_link = upload_to_drive(save_path, drive_filename, DRIVE_FOLDER_ID)
+            
+            # Append to sheet
+            print(f"📝 Updating sheet...")
+            append_single_link_to_sheet(product_row, drive_link, link_index)
+            
+            # Delete local file
+            os.remove(save_path)
+            print(f"✅ Background: Completed {os.path.basename(save_path)}\n")
+            
+        except Exception as e:
+            print(f"❌ Background error: {e}")
+        
+        finally:
+            task_queue.task_done()
+
 def main():
     # Check Google API setup
     if not DRIVE_FOLDER_ID:
@@ -671,6 +929,17 @@ def main():
     driver.get(GEMINI_URL)
     print("Please log in to Google Gemini if you haven't already.")
     input("Press Enter here in the terminal once you are logged in and ready to start...")
+    
+    # Start background worker thread for parallel processing
+    print("\n🚀 Starting background processor for parallel execution...")
+    task_queue = queue.Queue(maxsize=2)  # Limit queue to prevent too many pending tasks
+    worker_thread = threading.Thread(
+        target=background_image_processor,
+        args=(task_queue, DRIVE_FOLDER_ID),
+        daemon=True
+    )
+    worker_thread.start()
+    print("✅ Background processor ready\n")
     
     # Track start time for progress estimation
     import datetime
@@ -1018,20 +1287,13 @@ def main():
                         save_path = os.path.join(image_output_dir, save_name)
                         download_latest_image(driver, save_path)
                         
-                        # Remove Gemini logo before uploading
-                        remove_gemini_logo(save_path)
-                        
-                        # Upload to Google Drive
+                        # Queue for background processing (logo removal + upload + sheet)
                         drive_filename = f"{safe_name}_p{prompt_idx + 1}_v{variation + 1}.jpg"
-                        drive_link = upload_to_drive(save_path, drive_filename, DRIVE_FOLDER_ID)
-                        
-                        # Calculate link index and append to sheet
                         link_index = (prompt_idx * VARIATIONS_PER_PROMPT) + variation
-                        append_single_link_to_sheet(product['row_number'], drive_link, link_index)
                         
-                        # Delete local file
-                        os.remove(save_path)
-                        print(f"Deleted local temporary file: {save_path}")
+                        print(f"📥 Queuing for background processing...")
+                        task_queue.put((save_path, drive_filename, product['row_number'], link_index))
+                        print(f"✅ Queued! Gemini will generate next image while this processes in background\n")
                     
                     # After completing all variations for this prompt, start a new chat for the next prompt
                     if prompt_idx < len(PROMPTS) - 1:  # Don't refresh after the last prompt
@@ -1078,6 +1340,15 @@ def main():
                 
                 print("Waiting 30 seconds before retrying...")
                 time.sleep(30)
+
+    # Wait for all background tasks to complete
+    print("\n⏳ Waiting for background processing to complete...")
+    task_queue.join()
+    
+    # Stop the worker thread
+    task_queue.put(None)
+    worker_thread.join()
+    print("✅ All background tasks completed!\n")
 
     print("\n" + "="*60)
     print("All products processed successfully!")
